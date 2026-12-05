@@ -152,6 +152,7 @@ class ReleaseCandidateTests(unittest.TestCase):
         ci = mock.patch.object(module.controls, 'validate_ci_jobs')
         self.complete_ci = ci.start(); self.addCleanup(ci.stop)
         self.configuration = self.patch('private_configuration', return_value={})
+        self.patch('verify_packaged_release')
         self.patch('prepare_signer', side_effect=lambda work: (work / 'sign_update').write_bytes(b'fixture signer'))
         signer = mock.patch.object(module.execution, 'SIGNER_SHA256', hashlib.sha256(b'fixture signer').hexdigest())
         signer.start(); self.addCleanup(signer.stop)
@@ -711,6 +712,28 @@ class ReleaseCandidateTests(unittest.TestCase):
 
 
 class PrivateBoundaryTests(unittest.TestCase):
+    def test_package_flags_cannot_substitute_for_notary_and_gatekeeper_evidence(self):
+        with tempfile.TemporaryDirectory(prefix='shadow-sync-package-validation-') as temporary:
+            work = Path(temporary).resolve()
+            directory = work / 'notary'
+            directory.mkdir(mode=0o700)
+            for name in ('submission.zip', 'submission.dmg', 'final.dmg'):
+                (directory / name).write_bytes(b'fixture artifact')
+            artifact = directory / 'final.dmg'
+            package = dict(app_notary_id='app', dmg_notary_id='dmg', publisher_team='FIXTURE',
+                           artifact=module.notary.artifact_identity(artifact))
+            (directory / 'image-stapled.json').write_text(json.dumps({'artifact': package['artifact'], 'notary_id': 'dmg'}))
+            with mock.patch.object(module.notary, 'image_code', return_value='fixture'), \
+                    mock.patch.object(module.notary, 'accepted_record', return_value={'id': 'wrong'}) as accepted, \
+                    mock.patch.object(module.execution, 'command') as command:
+                with self.assertRaisesRegex(module.Refusal, 'notarization-id-binding'):
+                    module.verify_packaged_release(work, artifact, package)
+                command.assert_not_called()
+                accepted.side_effect = [{'id': 'app'}, {'id': 'dmg'}]
+                module.verify_packaged_release(work, artifact, package)
+                self.assertEqual([call.args[0] for call in command.call_args_list],
+                    ['release-image-ticket', 'release-image-gatekeeper', 'release-image-integrity'])
+
     def test_release_source_binds_head_tracked_bytes_and_ignored_inputs(self):
         with tempfile.TemporaryDirectory(prefix='shadow-sync-release-source-') as directory:
             root = Path(directory).resolve()
@@ -815,6 +838,7 @@ class CommandEnvironmentTests(unittest.TestCase):
         self.failure, self.reached_failure = None, None
         self.stack = ExitStack(); self.addCleanup(self.stack.close)
         self.addCleanup(self.joined)
+        self.stack.enter_context(mock.patch.object(module, 'verify_packaged_release'))
         self.stack.enter_context(mock.patch.object(module, 'source', return_value=DIGEST))
         self.stack.enter_context(mock.patch.object(module, 'qualified_target', return_value=TARGET_BUILD))
         self.stack.enter_context(mock.patch.object(module, 'immutable_enabled', return_value=ADMITTED['owner_controls']))
@@ -1127,22 +1151,38 @@ class OwnerControlsTests(unittest.TestCase):
             private.assert_not_called()
 
     def test_target_requires_all_adapters_at_one_arm64_os_build(self):
-        adapters = ('launchctl-read/v1', 'signature-check/v1', 'discovery-git/v1',
-                    'system-git-config/v1', 'policy-classify/v1')
-        graphs = [dict(adapter=item, architecture='arm64', system_build=TARGET_BUILD,
-                       qualification_sha256='a' * 64, tools=[{'synthetic': True}]) for item in adapters]
-        catalog = dict(schema='shadow-sync-command-graphs/v1', graphs=graphs)
-        digest = 'b' * 64
-        def synthetic(path):
-            return catalog if path.name == 'command-graphs.json' else {'command_graphs_sha256': digest}
-        with mock.patch.object(module, 'sha', return_value=digest), \
-                mock.patch.object(module.assembly, 'json_file', side_effect=synthetic):
-            self.assertEqual(module.qualified_target(ENV), TARGET_BUILD)
-            for value in ([], graphs[:-1], graphs + [graphs[0]], [dict(row, system_build='26Alternate') for row in graphs],
-                          [dict(row, qualification_sha256='0' * 64) for row in graphs]):
-                with self.subTest(graphs=len(value)), self.assertRaisesRegex(module.Refusal, 'target-command-graphs-unqualified'):
-                    catalog['graphs'] = value
-                    module.qualified_target(ENV)
+        git_paths = ['/usr/bin/git', '/Library/Developer/CommandLineTools/usr/bin/git']
+        paths = {'launchctl-read/v1': ['/bin/launchctl'], 'signature-check/v1': ['/usr/bin/codesign'],
+                 'discovery-git/v1': git_paths, 'system-git-config/v1': git_paths,
+                 'policy-classify/v1': ['Contents/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python']}
+        with tempfile.TemporaryDirectory(prefix='shadow-sync-target-receipts-') as temporary:
+            directory = Path(temporary).resolve()
+            env = dict(ENV, RELEASE_TARGET_QUALIFICATION_DIRECTORY=str(directory))
+            graphs = []
+            for adapter, adapter_paths in paths.items():
+                data = dict(adapter=adapter, architecture='arm64', system_build=TARGET_BUILD,
+                            tools=[dict(path=path, cdhash='a' * 40) for path in adapter_paths])
+                raw = json.dumps(dict(data, schema='shadow-sync-command-graph-qualification/v1', result='passed')).encode()
+                digest = hashlib.sha256(raw).hexdigest()
+                (directory / (digest + '.json')).write_bytes(raw)
+                graphs.append(dict(data, qualification_sha256=digest))
+            catalog = dict(schema='shadow-sync-command-graphs/v1', graphs=graphs)
+            catalog_hash = 'b' * 64
+            def synthetic(path):
+                return catalog if path.name == 'command-graphs.json' else {'command_graphs_sha256': catalog_hash}
+            with mock.patch.object(module, 'sha', return_value=catalog_hash), \
+                    mock.patch.object(module.assembly, 'json_file', side_effect=synthetic):
+                self.assertEqual(module.qualified_target(env), TARGET_BUILD)
+                for entries in ([], graphs[:-1], graphs + [graphs[0]],
+                                [dict(row, system_build='26Alternate') for row in graphs],
+                                [dict(row, qualification_sha256='0' * 64) for row in graphs]):
+                    with self.subTest(graphs=len(entries)), self.assertRaisesRegex(module.Refusal, 'target-command-graphs-unqualified'):
+                        catalog['graphs'] = entries
+                        module.qualified_target(env)
+                catalog['graphs'] = graphs
+                (directory / (graphs[0]['qualification_sha256'] + '.json')).write_text('{}')
+                with self.assertRaisesRegex(module.Refusal, 'target-qualification-receipt-mismatch'):
+                    module.qualified_target(env)
 
     def test_github_client_refuses_redirect_handler_and_changed_response_url(self):
         with self.assertRaises(module.Refusal):

@@ -85,13 +85,26 @@ def qualified_target(env):
     contract = assembly.json_file(ROOT / 'Resources/release-contract.json')
     require(sha(path) == contract['command_graphs_sha256'] and
             catalog['schema'] == 'shadow-sync-command-graphs/v1', 'target-command-graph-binding')
-    adapters = ('launchctl-read/v1', 'signature-check/v1', 'discovery-git/v1',
-                'system-git-config/v1', 'policy-classify/v1')
+    git_paths = ['/usr/bin/git', '/Library/Developer/CommandLineTools/usr/bin/git']
+    adapters = {'launchctl-read/v1': ['/bin/launchctl'], 'signature-check/v1': ['/usr/bin/codesign'],
+                'discovery-git/v1': git_paths, 'system-git-config/v1': git_paths,
+                'policy-classify/v1': ['Contents/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python']}
     entries = [row for row in catalog['graphs'] if row['system_build'] == build and row['architecture'] == 'arm64']
-    require(sorted(row['adapter'] for row in entries) == sorted(adapters)
-            and all(re.fullmatch(r'[a-f0-9]{64}', row['qualification_sha256'])
-                    and row['qualification_sha256'] != '0' * 64 and row['tools'] for row in entries),
+    require(sorted(row['adapter'] for row in entries) == sorted(adapters),
             'target-command-graphs-unqualified')
+    receipts = delivery.private_directory(Path(env.get('RELEASE_TARGET_QUALIFICATION_DIRECTORY', '')))
+    for row in entries:
+        adapter, digest, tools = row['adapter'], row['qualification_sha256'], row['tools']
+        require(re.fullmatch(r'[a-f0-9]{64}', digest) and digest != '0' * 64
+                and isinstance(tools, list) and all(isinstance(tool, dict) and set(tool) == {'path', 'cdhash'}
+                    and isinstance(tool['cdhash'], str) and re.fullmatch(r'[a-f0-9]{40}', tool['cdhash'])
+                    and tool['cdhash'] != '0' * 40 for tool in tools)
+                and [tool['path'] for tool in tools] == adapters[adapter], 'target-command-graphs-unqualified')
+        with attempt_directory(receipts) as (directory, _):
+            receipt_hash, raw = bound_attempt_file(directory, digest + '.json', maximum=65_536, read_record=True)
+        expected = dict(schema='shadow-sync-command-graph-qualification/v1', result='passed',
+                        adapter=adapter, architecture='arm64', system_build=build, tools=tools)
+        require(receipt_hash == digest and app_credentials.decode(raw) == expected, 'target-qualification-receipt-mismatch')
     return build
 
 
@@ -591,6 +604,26 @@ def package_assets(work, prepared):
     return artifact, package
 
 
+def verify_packaged_release(work, artifact, package):
+    directory = work / 'notary'
+    for label, name, id_key in (('app', 'submission.zip', 'app_notary_id'),
+                                ('dmg', 'submission.dmg', 'dmg_notary_id')):
+        with attempt_directory(directory) as (descriptor, _):
+            digest, _ = bound_attempt_file(descriptor, name, maximum=delivery.MAX_ARCHIVE)
+        accepted = notary.accepted_record(directory, label, {'filename': name, 'sha256': digest})
+        require(accepted['id'] == package[id_key], 'notarization-id-binding')
+    submitted = directory / 'submission.dmg'
+    team = package['publisher_team']
+    require(notary.image_code(artifact, team) == notary.image_code(submitted, team), 'notarized-image-code-binding')
+    require(read(directory / 'image-stapled.json') == {'artifact': package['artifact'], 'notary_id': package['dmg_notary_id']},
+            'stapled-image-record-binding')
+    execution.command('release-image-ticket', '/usr/bin/xcrun', 'stapler', 'validate', artifact)
+    execution.command('release-image-gatekeeper', '/usr/sbin/spctl', '--assess', '--type', 'open',
+                      '--context', 'context:primary-signature', '--verbose=2', artifact)
+    execution.command('release-image-integrity', '/usr/bin/hdiutil', 'verify', artifact)
+    require(notary.artifact_identity(artifact) == package['artifact'], 'qualified-image-changed')
+
+
 def private_configuration(env):
     config = delivery.load_config(env['RELEASE_DELIVERY_CONFIG'])
     delivery.require_free(config)
@@ -652,6 +685,7 @@ def detached_assets(work, prepared, env, observed_admission):
     require(set(checks) == set(delivery.CHECKS), 'qualification-checks-unproven')
     require(checks['ci_required'] and checks['merged_source'], 'qualification-admission-unproven')
     artifact, package = package_assets(work, prepared)
+    verify_packaged_release(work, artifact, package)
     app = work / 'notary/payload/ShadowSync.app'
     record = read(work / 'notary/app-stapled.json')
     require(notary.app_tree(app) == record['entries'] and record['notary_id'] == package['app_notary_id'],
@@ -702,7 +736,8 @@ def detached_assets(work, prepared, env, observed_admission):
 
 def publication_inputs(work, prepared):
     release_id = private_release_id(prepared)
-    artifact, _ = package_assets(work, prepared)
+    artifact, package = package_assets(work, prepared)
+    verify_packaged_release(work, artifact, package)
     value, receipt, detached = (read(work / name) for name in ('manifest.json', 'qualification.json', 'detached.json'))
     require(detached['manifest_sha256'] == sha(work / 'manifest.json')
             and detached['receipt_sha256'] == sha(work / 'qualification.json'), 'private-record-binding')
@@ -844,6 +879,7 @@ def main():
     parser.add_argument('--authorize-private-upload', metavar=approval_format,
                         help='Explicit owner approval for uploading artifacts bound to the private manifest')
     parser.add_argument('--target-system-build', help='Exact qualified destination macOS build')
+    parser.add_argument('--target-qualification-directory', type=Path, help='Private directory of catalog-pinned target receipts')
     parser.add_argument('--work-directory', required=True, type=Path)
     parser.add_argument('--delivery-config', type=Path, help='Required for preparation, signing, and upload')
     parser.add_argument('--credentials', type=Path, help='Private mode-0600 signing JSON; sign only')
@@ -860,7 +896,8 @@ def main():
         signal.setitimer(signal.ITIMER_REAL, STAGE_SECONDS[args.stage])
         env = dict(os.environ, RELEASE_SOURCE_REVISION=args.source_revision, RELEASE_ATTEMPT_ID=args.attempt_id,
                    RELEASE_WORK_DIRECTORY=str(args.work_directory), RELEASE_DELIVERY_CONFIG=str(args.delivery_config or ''),
-                   RELEASE_TARGET_SYSTEM_BUILD=args.target_system_build or '')
+                   RELEASE_TARGET_SYSTEM_BUILD=args.target_system_build or '',
+                   RELEASE_TARGET_QUALIFICATION_DIRECTORY=str(args.target_qualification_directory or ''))
         with closed_environment(env):
             revision = context(env)
             require(args.stage == 'cleanup' or args.delivery_config is not None, 'explicit-delivery-configuration')

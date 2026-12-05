@@ -20,6 +20,11 @@ Pass the destination's exact macOS build. Its arm64 command graphs for launchd
 inspection, signature inspection, Git discovery, system Git configuration and
 the bundled policy runtime must already be qualified and bound to the release
 contract. An empty or incomplete catalog refuses before candidate allocation.
+Pass `--target-qualification-directory` with the private directory of approved
+destination receipts. Each filename is its SHA-256 followed by `.json`, using
+the digest committed in the reviewed command-graph catalog. Each receipt binds
+the qualified adapter, build, architecture and measured tool paths and Code
+Directory hashes. Keep the original destination qualification evidence privately.
 
 Keep the provider configuration, retained assets and deployment receipt in
 owner-private storage outside Git. A missing deployment receipt blocks candidate
@@ -60,6 +65,7 @@ python3 -I -B scripts/release-candidate.py prepare \
   --source-revision FULL_MERGED_MAIN_SHA \
   --attempt-id UNIQUE_POSITIVE_INTEGER \
   --target-system-build QUALIFIED_DESTINATION_BUILD \
+  --target-qualification-directory /OWNER/PRIVATE/target-receipts \
   --work-directory /private/tmp/OWNER_PRIVATE_PARENT/UNUSED_ATTEMPT \
   --delivery-config /OWNER/PRIVATE/delivery.json
 ```

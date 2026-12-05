@@ -3509,6 +3509,7 @@
           "test_release_candidate.OwnerControlsTests.test_read_client_cannot_write_and_no_client_can_upload",
           "test_release_candidate.OwnerControlsTests.test_release_work_directory_is_confined_to_the_physical_temporary_root",
           "test_release_candidate.OwnerControlsTests.test_target_requires_all_adapters_at_one_arm64_os_build",
+          "test_release_candidate.PrivateBoundaryTests.test_package_flags_cannot_substitute_for_notary_and_gatekeeper_evidence",
           "test_release_candidate.PrivateBoundaryTests.test_real_free_gate_rejects_missing_stale_future_wrong_account_or_long_proof",
           "test_release_candidate.PrivateBoundaryTests.test_release_source_binds_head_tracked_bytes_and_ignored_inputs",
           "test_release_candidate.ReleaseCandidateTests.test_after_both_readbacks_a_changed_source_refuses_channel_write",
