@@ -100,6 +100,10 @@ class FakeGitHub(module.GitHub):
             return {'jobs': [copy.deepcopy(self.job)]}
         return copy.deepcopy({'/tags': self.tags, '/releases': self.releases, '/releases/12/assets': self.assets}[path])
 
+    def pages(self, path, key=None):
+        # Exercise production pagination, with only the HTTP transport stubbed.
+        return super().pages(path, key)
+
 
 class FixtureProvider:
     def __init__(self, config):
