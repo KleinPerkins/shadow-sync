@@ -507,10 +507,16 @@ def signing_configuration(env):
     return keychain, profile
 
 
+def require_no_temporary_credentials(work):
+    require(not any(os.path.lexists(work / name) for name in
+                    ('readiness.keychain-db', 'certificate.p12', 'keychain-cleanup.json')), 'unfinished-keychain-cleanup')
+
+
 @isolated_stage
 def sign(api, env, *, signing_approval=None, notarization_approval=None):
     work, prepared = prepared_attempt(env)
     require_signing_approvals(work, prepared, signing_approval, notarization_approval)
+    require_no_temporary_credentials(work)
     private_configuration(env)
     observed_admission = admission(api, env, prepared['source_sha256'])
     require(observed_admission == {k: prepared[k] for k in
@@ -539,7 +545,7 @@ def sign(api, env, *, signing_approval=None, notarization_approval=None):
     args.assembly, args.output = str(work / 'assembly'), str(work / 'notary')
     args.notary_profile, args.resume = profile, False
     notary.package(args)
-    execution.cleanup(work)
+    require_no_temporary_credentials(work)
     detached_assets(work, prepared, env, observed_admission)
     write(work / 'credentials-removed.json', {'revision': prepared['revision'], 'temporary_credentials_removed': True})
 
@@ -696,7 +702,7 @@ def publish(api, env, *, upload_approval=None):
     config = private_configuration(env)
     require(read(work / 'credentials-removed.json') == {'revision': prepared['revision'],
             'temporary_credentials_removed': True}, 'cleanup-unproven')
-    execution.cleanup(work)
+    require_no_temporary_credentials(work)
     require(admission(api, env, prepared['source_sha256']) == {k: prepared[k] for k in
             ('revision', 'source_sha256', 'ci_run_id', 'ci_run_attempt', 'ci_check_id', 'owner_controls')}, 'publication-admission-changed')
     require(reserved(api, prepared)['assets'] == [], 'public-release-assets-forbidden')
@@ -857,9 +863,6 @@ def main():
                     finally:
                         for name in SIGNING_CONFIG:
                             env.pop(name, None)
-                        if work.exists():
-                            with closed_environment(env):
-                                execution.cleanup(work)
 
             finally:
                 os.close(descriptor)

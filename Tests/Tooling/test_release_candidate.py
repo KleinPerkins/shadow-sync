@@ -527,10 +527,12 @@ class ReleaseCandidateTests(unittest.TestCase):
 
     def test_cleanup_failure_blocks_provider(self):
         self.private_fixture()
-        with mock.patch.object(module.execution, 'cleanup', side_effect=module.Refusal('cleanup')), \
-                mock.patch.object(module.delivery, 'Cloudflare') as provider, self.assertRaises(module.Refusal):
+        leftover = self.work / 'certificate.p12'
+        leftover.write_bytes(b'fixture leftover')
+        with mock.patch.object(module.delivery, 'Cloudflare') as provider, self.assertRaises(module.Refusal):
             module.publish(self.api, self.env, upload_approval=approval(self.work, 'private-upload'))
         provider.assert_not_called()
+        self.assertEqual(leftover.read_bytes(), b'fixture leftover')
 
     def test_changed_reservation_or_public_assets_blocks_provider(self):
         self.private_fixture()
