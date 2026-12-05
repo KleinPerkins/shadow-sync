@@ -1,5 +1,5 @@
 """Fixture-only release orchestration; no Apple, GitHub or host credential access."""
-from contextlib import contextmanager, ExitStack
+from contextlib import ExitStack
 import base64
 import copy
 import hashlib
@@ -258,7 +258,7 @@ class ReleaseCandidateTests(unittest.TestCase):
         events = []
         def build(root, context, job):
             self.assertNotIn('GH_TOKEN', os.environ)
-            self.assertFalse(any(key in os.environ for key in module.APPLE))
+            self.assertFalse(any(key in os.environ for key in module.SIGNING_INPUTS))
             self.assertEqual(job, 'package-contract')
             events.append('build')
             self.record(root / 'build.json', {'fixture': True})
@@ -315,29 +315,23 @@ class ReleaseCandidateTests(unittest.TestCase):
 
     def test_notary_failure_uses_existing_cleanup_and_does_not_resubmit(self):
         self.prepared()
-        calls = []
-        @contextmanager
-        def keychain(work, certificate, env):
-            calls.append('keychain')
-            try: yield work / 'fixture.keychain'
-            finally: calls.append('cleanup')
-        env = dict(self.env, APPLE_SIGNING_IDENTITY='fixture identity', APPLE_ID='fixture@example.invalid',
-                   APPLE_PASSWORD='fixture', APPLE_TEAM_ID='FIXTURE123')
-        self.patch('apple_configuration', return_value=b'fixture')
+        keychain = self.root / 'owner.keychain-db'
+        env = dict(self.env, APPLE_SIGNING_IDENTITY='fixture identity', APPLE_TEAM_ID='FIXTURE123')
+        self.patch('signing_configuration', return_value=(keychain, 'fixture-notary-profile'))
         def command(*args):
-            self.assertFalse(any(key in os.environ for key in module.APPLE))
+            self.assertFalse(any(key in os.environ for key in module.SIGNING_INPUTS))
+            self.assertEqual(args[-1], keychain)
             return SimpleNamespace(stdout='  1) ' + 'A' * 40 + ' "fixture identity"\n')
-        with mock.patch.object(module.execution, 'configuration'), \
-                mock.patch.object(module.execution, 'signing_keychain', keychain), \
-                mock.patch.object(module.execution, 'command', side_effect=command), \
+        with mock.patch.object(module.execution, 'command', side_effect=command), \
                 mock.patch.object(module.assembly.runtime, 'build') as runtime, \
                 mock.patch.object(module.assembly, 'assemble') as assemble, \
                 mock.patch.object(module.notary, 'package', side_effect=module.Refusal('fixture')) as package:
             with self.assertRaises(module.Refusal): module.sign(self.api, env,
                     signing_approval=approval(self.work, 'sign'), notarization_approval=approval(self.work, 'notarize'))
-            self.assertEqual(calls, ['keychain', 'cleanup'])
             runtime.assert_called_once(); assemble.assert_called_once(); package.assert_called_once()
             self.assertFalse(package.call_args.args[0].resume)
+            self.assertEqual(package.call_args.args[0].notary_profile, 'fixture-notary-profile')
+            self.assertEqual(package.call_args.args[0].keychain, str(keychain))
             self.assertFalse((self.work / 'credentials-removed.json').exists())
             with self.assertRaises(FileExistsError): module.sign(self.api, env,
                     signing_approval=approval(self.work, 'sign'), notarization_approval=approval(self.work, 'notarize'))
@@ -629,7 +623,7 @@ class ReleaseCandidateTests(unittest.TestCase):
         self.prepared()
         signing = approval(self.work, 'sign')
         notarization = approval(self.work, 'notarize')
-        with mock.patch.object(module, 'apple_configuration') as apple:
+        with mock.patch.object(module, 'signing_configuration') as apple:
             for approved_signing, approved_notarization in ((None, notarization), (signing, None),
                     (signing, signing), (signing.replace('@17@', '@18@'), notarization)):
                 with self.subTest(signing=approved_signing, notarization=approved_notarization):
@@ -738,9 +732,11 @@ class CommandEnvironmentTests(unittest.TestCase):
         team = module.assembly.json_file(ROOT / 'Resources/release-contract.json')['publisher_team_identifier']
         self.identity = 'Developer ID Application: Fixture (' + team + ')'
         self.public = base64.b64encode(b'p' * 32).decode()
-        self.record(self.credentials_path, dict(APPLE_CERTIFICATE=base64.b64encode(b'fixture certificate').decode(),
-            APPLE_CERTIFICATE_PASSWORD='synthetic-password', APPLE_SIGNING_IDENTITY=self.identity,
-            APPLE_ID='fixture@example.invalid', APPLE_PASSWORD='synthetic-password', APPLE_TEAM_ID=team,
+        self.keychain = self.root / 'owner.keychain-db'
+        self.keychain.write_bytes(b'fixture owner keychain')
+        self.keychain.chmod(0o600)
+        self.record(self.credentials_path, dict(SIGNING_KEYCHAIN=str(self.keychain),
+            NOTARY_PROFILE='fixture-notary-profile', APPLE_SIGNING_IDENTITY=self.identity, APPLE_TEAM_ID=team,
             SPARKLE_PRIVATE_ED_KEY=base64.b64encode(b's' * 32).decode(), SPARKLE_PUBLIC_ED_KEY=self.public))
         self.env = dict(ENV, HOME=str(self.home), PATH='/usr/bin:/bin', TMPDIR=str(self.root),
             DEVELOPER_DIR='/fixture/toolchain', LANG='C', LC_ALL='C', SHADOW_SYNC_DELIVERY_NODE=str(self.node),
@@ -749,7 +745,7 @@ class CommandEnvironmentTests(unittest.TestCase):
             NODE_OPTIONS='--require=/fixture/must-not-load', PYTHONPATH='/fixture/must-not-load',
             GIT_CONFIG_GLOBAL='/fixture/must-not-read', WRANGLER_OUTPUT_FILE_PATH='/fixture/must-not-write',
             RELEASE_WORK_DIRECTORY=str(self.work), RELEASE_DELIVERY_CONFIG=str(self.config_path))
-        self.api, self.children, self.events, self.search_list = FakeGitHub(), [], [], []
+        self.api, self.children, self.events, self.search_list = FakeGitHub(), [], [], [str(self.keychain)]
         self.environment_violations = []
         self.failure, self.reached_failure = None, None
         self.stack = ExitStack(); self.addCleanup(self.stack.close)
@@ -805,6 +801,8 @@ class CommandEnvironmentTests(unittest.TestCase):
         path.write_text(json.dumps(value)); path.chmod(0o600)
 
     def package(self, args):
+        self.assertEqual(Path(args.keychain), self.keychain)
+        self.assertEqual(args.notary_profile, 'fixture-notary-profile')
         if self.failure == 'notary':
             self.reached_failure = 'notary'
             raise module.Refusal('synthetic notary failure')
@@ -833,7 +831,7 @@ class CommandEnvironmentTests(unittest.TestCase):
         git_probe = args[0] == '/usr/bin/git'
         wrangler = args[:3] == [str(self.node), '--no-global-search-paths', str(self.wrangler)]
         forbidden = {'GH_TOKEN', 'OWNER_GITHUB_READ_TOKEN', 'UNRELATED_SECRET', 'NODE_OPTIONS',
-                     'PYTHONPATH', 'GIT_CONFIG_GLOBAL', 'WRANGLER_OUTPUT_FILE_PATH', *module.execution.CONFIG}
+                     'PYTHONPATH', 'GIT_CONFIG_GLOBAL', 'WRANGLER_OUTPUT_FILE_PATH', *module.SIGNING_INPUTS}
         if not wrangler: forbidden.add('CLOUDFLARE_API_TOKEN')
         if git_probe: forbidden.remove('GIT_CONFIG_GLOBAL')
         if forbidden & environment.keys():
@@ -879,18 +877,18 @@ class CommandEnvironmentTests(unittest.TestCase):
             effect = 'Path(' + repr(str(target)) + ").write_bytes(b'synthetic archive')\n"
         elif args[0] == '/usr/bin/security':
             kind = 'security'
-            if args[1] == 'create-keychain':
-                self.assertEqual(Path(args[-1]), self.work / 'readiness.keychain-db')
-                effect = 'Path(' + repr(args[-1]) + ").write_bytes(b'synthetic keychain')\n"
-            elif args[1] == 'delete-keychain':
-                self.assertEqual(Path(args[-1]), self.work / 'readiness.keychain-db')
-                effect = 'Path(' + repr(args[-1]) + ').unlink()\n'
-            elif args[1] == 'list-keychains':
-                if '-s' in args: self.search_list = args[args.index('-s') + 1:]
-                else: output = '\n'.join(json.dumps(path) for path in self.search_list)
-            elif args[1] == 'find-identity': output = '  1) ' + 'A' * 40 + ' "' + self.identity + '"\n'
-            else: self.assertIn(args[1], ('set-keychain-settings', 'unlock-keychain', 'import', 'set-key-partition-list'))
-        elif args[0] in ('/usr/bin/codesign', '/usr/bin/xcrun'): kind = 'apple-fixture'
+            if args[1] == 'list-keychains':
+                self.assertNotIn('-s', args)
+                output = '\n'.join(json.dumps(path) for path in self.search_list)
+            elif args[1] == 'find-identity':
+                self.assertEqual(Path(args[-1]), self.keychain)
+                output = '  1) ' + 'A' * 40 + ' "' + self.identity + '"\n'
+            else:
+                raise AssertionError('The candidate must not mutate its owner keychain')
+        elif args[0] in ('/usr/bin/codesign', '/usr/bin/xcrun'):
+            self.assertNotIn('--password', args)
+            self.assertNotIn('store-credentials', args)
+            kind = 'apple-fixture'
         else: raise AssertionError('Unexpected external command: ' + args[0])
         self.events.append((kind, set(environment)))
         code = ('import os,sys\nfrom pathlib import Path\n'
@@ -963,6 +961,19 @@ class CommandEnvironmentTests(unittest.TestCase):
         self.assertFalse((self.work / 'readiness.keychain-db').exists())
         self.assertTrue((self.work / 'credentials-removed.json').is_file())
 
+    def test_cli_propagates_an_unexpected_exception(self):
+        with mock.patch.object(module, 'prepare', side_effect=RuntimeError('fixture unexpected failure')):
+            with self.assertRaisesRegex(RuntimeError, 'fixture unexpected failure'):
+                self.invoke('prepare')
+        self.assertFalse(self.api.writes)
+
+    def test_sign_refuses_an_unselected_owner_keychain_before_signing(self):
+        self.seed()
+        self.search_list.clear()
+        self.assertEqual(self.invoke('sign'), 1)
+        self.assertFalse((self.work / 'signing-intent.json').exists())
+        self.assertEqual(self.keychain.read_bytes(), b'fixture owner keychain')
+
     def test_publish_keeps_provider_token_only_in_real_wrangler_child_boundary(self):
         self.seed(signing=True)
         self.assertEqual(self.invoke('publish'), 0)
@@ -1001,7 +1012,8 @@ class CommandEnvironmentTests(unittest.TestCase):
         self.assertFalse((self.work / 'certificate.p12').exists())
         self.assertFalse((self.work / 'credentials-removed.json').exists())
         self.assertFalse((self.work / 'published.json').exists())
-        self.assertEqual(self.search_list, [])
+        self.assertEqual(self.search_list, [str(self.keychain)])
+        self.assertEqual(self.keychain.read_bytes(), b'fixture owner keychain')
         self.assertNotIn('wrangler', {kind for kind, _ in self.events})
 
     def test_failed_publication_restores_parent_and_retains_no_replay_intent(self):

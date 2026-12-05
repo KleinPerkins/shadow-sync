@@ -32,8 +32,8 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO = 'KleinPerkins/shadow-sync'
 REPO_ID = 1442961455
 API = 'https://api.github.com/repos/' + REPO
-APPLE = ('APPLE_CERTIFICATE', 'APPLE_CERTIFICATE_PASSWORD', 'APPLE_SIGNING_IDENTITY',
-         'APPLE_ID', 'APPLE_PASSWORD', 'APPLE_TEAM_ID')
+SIGNING_CONFIG = ('SIGNING_KEYCHAIN', 'NOTARY_PROFILE', 'APPLE_TEAM_ID', 'APPLE_SIGNING_IDENTITY',
+                  'SPARKLE_PRIVATE_ED_KEY', 'SPARKLE_PUBLIC_ED_KEY')
 
 
 def load(name):
@@ -52,6 +52,7 @@ delivery = load('delivery')
 load('github_automation')
 controls = load('reviewer_app')
 require, Refusal, sha = execution.require, execution.Refusal, assembly.sha
+SIGNING_INPUTS = frozenset((*SIGNING_CONFIG, *execution.CONFIG))
 
 
 def context(env):
@@ -357,7 +358,7 @@ def reserved(api, prepared):
 
 @isolated_stage
 def prepare(api, env, *, public_reservation=None):
-    require(not any(env.get(key) for key in execution.CONFIG), 'credentials-before-preparation')
+    require(not any(env.get(key) for key in SIGNING_INPUTS), 'credentials-before-preparation')
     revision = context(env)
     release = metadata()
     require_public_reservation(public_reservation, release['tag'], revision)
@@ -420,15 +421,27 @@ def prepared_attempt(env):
     return work, prepared
 
 
-def apple_configuration(env):
-    require(all(isinstance(env.get(k), str) and 0 < len(env[k]) <=
-                (1_048_576 if k == 'APPLE_CERTIFICATE' else 4096) for k in APPLE), 'apple-configuration')
+def signing_configuration(env):
+    require(all(isinstance(env.get(key), str) and 0 < len(env[key]) <= 4096
+                for key in SIGNING_CONFIG), 'signing-configuration')
     team = assembly.json_file(ROOT / 'Resources/release-contract.json')['publisher_team_identifier']
     require(env['APPLE_TEAM_ID'] == team and re.fullmatch(r'Developer ID Application: [^\r\n]+ \('
             + re.escape(team) + r'\)', env['APPLE_SIGNING_IDENTITY']), 'apple-publisher')
-    certificate = base64.b64decode(env['APPLE_CERTIFICATE'], validate=True)
-    require(certificate, 'empty-certificate')
-    return certificate
+    profile = env['NOTARY_PROFILE']
+    require(re.fullmatch(r'[A-Za-z0-9._-]{1,80}', profile), 'notary-profile')
+    keychain = delivery.outside_git(env['SIGNING_KEYCHAIN'])
+    delivery.private_directory(keychain.parent)
+    info = keychain.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+            and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600, 'owner-signing-keychain')
+    # The runtime builder resolves the pinned certificate through the user search list.
+    # The app and disk-image signers and notarytool receive the exact same keychain.
+    require(str(keychain) in execution.search_list(), 'signing-keychain-not-selected')
+    private = base64.b64decode(env['SPARKLE_PRIVATE_ED_KEY'], validate=True)
+    public = base64.b64decode(env['SPARKLE_PUBLIC_ED_KEY'], validate=True)
+    require(len(private) == len(public) == 32
+            and hashlib.sha256(public).hexdigest() == execution.PUBLIC_KEY_SHA256, 'shadow-sync-update-key')
+    return keychain, profile
 
 
 @isolated_stage
@@ -439,36 +452,29 @@ def sign(api, env, *, signing_approval=None, notarization_approval=None):
     require(observed_admission == {k: prepared[k] for k in
             ('revision', 'source_sha256', 'ci_run_id', 'ci_run_attempt', 'ci_check_id', 'owner_controls')}, 'signing-admission-changed')
     require(reserved(api, prepared)['assets'] == [], 'premature-release-assets')
-    certificate = apple_configuration(env)
-    execution.configuration(env)
-    # Retained signing intent prevents a second invocation even before notary IDs exist.
+    keychain, profile = signing_configuration(env)
+    # The owner provisions the identity and notary profile separately. This
+    # attempt opens neither an Apple password nor a certificate export.
     write(work / 'signing-intent.json', dict(revision=prepared['revision'], run_id=prepared['run_id'],
                                            signing_approval=signing_approval, notarization_approval=notarization_approval))
-    with closed_environment(env):
-        with execution.signing_keychain(work, certificate, env) as keychain:
-            # Bound unlock to this job; notary waits can exceed readiness's probe timeout.
-            execution.command('release-keychain-timeout', '/usr/bin/security', 'set-keychain-settings', '-lut', '7200', keychain)
-            identities = execution.command('certificate-trust', '/usr/bin/security', 'find-identity', '-v', '-p', 'codesigning', keychain).stdout
-            matches = re.findall(r'^\s*\d+\)\s+([0-9A-Fa-f]{40})\s+"([^"\r\n]+)"\s*$', identities, re.MULTILINE)
-            fingerprints = [fingerprint for fingerprint, name in matches if name == env['APPLE_SIGNING_IDENTITY']]
-            require(len(fingerprints) == 1, 'unique-signing-identity')
-            fingerprint = fingerprints[0]
-            execution.command('store-notary-profile', '/usr/bin/xcrun', 'notarytool', 'store-credentials',
-                'shadow-sync-candidate', '--keychain', keychain, '--apple-id', env['APPLE_ID'],
-                '--password', env['APPLE_PASSWORD'], '--team-id', env['APPLE_TEAM_ID'], '--validate')
-            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-                assembly.runtime.build(SimpleNamespace(package=str(work / 'python.pkg'), output=str(work / 'runtime'),
-                    signing_identity=fingerprint, publisher_team=env['APPLE_TEAM_ID'], allow_ad_hoc_fixture=False))
-            args = SimpleNamespace(app=str(work / 'build/production/package/ShadowSync.app'),
-                build_record=str(work / 'build/build.json'), runtime_output=str(work / 'runtime'),
-                output=str(work / 'assembly'), signing_identity=fingerprint, keychain=str(keychain),
-                publisher_team=env['APPLE_TEAM_ID'], source_revision=prepared['revision'], source_sha256=prepared['source_sha256'])
-            assembly.assemble(args)
-            args.assembly, args.output = str(work / 'assembly'), str(work / 'notary')
-            args.notary_profile, args.resume = 'shadow-sync-candidate', False
-            notary.package(args)
-        execution.cleanup(work)
-        detached_assets(work, prepared, env, observed_admission)
+    identities = execution.command('certificate-trust', '/usr/bin/security', 'find-identity', '-v', '-p', 'codesigning', keychain).stdout
+    matches = re.findall(r'^\s*\d+\)\s+([0-9A-Fa-f]{40})\s+"([^"\r\n]+)"\s*$', identities, re.MULTILINE)
+    fingerprints = [fingerprint for fingerprint, name in matches if name == env['APPLE_SIGNING_IDENTITY']]
+    require(len(fingerprints) == 1, 'unique-signing-identity')
+    fingerprint = fingerprints[0]
+    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+        assembly.runtime.build(SimpleNamespace(package=str(work / 'python.pkg'), output=str(work / 'runtime'),
+            signing_identity=fingerprint, publisher_team=env['APPLE_TEAM_ID'], allow_ad_hoc_fixture=False))
+    args = SimpleNamespace(app=str(work / 'build/production/package/ShadowSync.app'),
+        build_record=str(work / 'build/build.json'), runtime_output=str(work / 'runtime'),
+        output=str(work / 'assembly'), signing_identity=fingerprint, keychain=str(keychain),
+        publisher_team=env['APPLE_TEAM_ID'], source_revision=prepared['revision'], source_sha256=prepared['source_sha256'])
+    assembly.assemble(args)
+    args.assembly, args.output = str(work / 'assembly'), str(work / 'notary')
+    args.notary_profile, args.resume = profile, False
+    notary.package(args)
+    execution.cleanup(work)
+    detached_assets(work, prepared, env, observed_admission)
     write(work / 'credentials-removed.json', {'revision': prepared['revision'], 'temporary_credentials_removed': True})
 
 
@@ -617,7 +623,7 @@ def publication_inputs(work, prepared):
 
 @isolated_stage
 def publish(api, env, *, upload_approval=None):
-    require(not any(env.get(key) for key in execution.CONFIG), 'credentials-during-publication')
+    require(not any(env.get(key) for key in SIGNING_INPUTS), 'credentials-during-publication')
     work, prepared = prepared_attempt(env)
     manifest_sha256 = sha(work / 'manifest.json')
     require_attempt_approval(upload_approval, 'private-upload', prepared, manifest_sha256)
@@ -710,6 +716,10 @@ def publish(api, env, *, upload_approval=None):
         installed=False, product_accepted=False))
 
 
+def interrupted(_signal, _frame):
+    raise SystemExit(128 + signal.SIGTERM)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('stage', choices=('prepare', 'sign', 'publish', 'cleanup'))
@@ -727,7 +737,7 @@ def main():
     parser.add_argument('--target-system-build', help='Exact qualified destination macOS build')
     parser.add_argument('--work-directory', required=True, type=Path)
     parser.add_argument('--delivery-config', required=True, type=Path)
-    parser.add_argument('--credentials', type=Path, help='Private mode-0600 eight-key signing JSON; sign only')
+    parser.add_argument('--credentials', type=Path, help='Private mode-0600 signing JSON; sign only')
     args = parser.parse_args()
     old_mask = os.umask(0o077)
     old_handler = signal.getsignal(signal.SIGTERM)
@@ -741,7 +751,7 @@ def main():
                 require_public_reservation(args.authorize_public_reservation, metadata()['tag'], revision)
             else:
                 require(args.authorize_public_reservation is None, 'no-reservation-in-this-stage')
-            require(not any(env.get(key) for key in execution.CONFIG), 'ambient-signing-credentials')
+            require(not any(env.get(key) for key in SIGNING_INPUTS), 'ambient-signing-credentials')
             signing = args.stage == 'sign'
             require(signing == (args.credentials is not None), 'explicit-signing-configuration')
             require(signing == (args.authorize_signing is not None)
@@ -757,7 +767,7 @@ def main():
                 require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
                         and info.st_size == 0 and stat.S_IMODE(info.st_mode) == 0o600, 'attempt-lock')
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(Refusal('interrupted')))
+                signal.signal(signal.SIGTERM, interrupted)
                 if args.stage == 'cleanup':
                     if work.exists(): execution.cleanup(work)
                 else:
@@ -770,7 +780,7 @@ def main():
                             work, prepared = prepared_attempt(env)
                             require_signing_approvals(work, prepared, args.authorize_signing, args.authorize_notarization)
                             credentials = delivery.private_json(args.credentials)
-                            require(set(credentials) == set(execution.CONFIG), 'closed-signing-config')
+                            require(set(credentials) == set(SIGNING_CONFIG), 'closed-signing-config')
                             env.update(credentials)
                             credentials.clear()
                             sign(api, env, signing_approval=args.authorize_signing,
@@ -778,7 +788,7 @@ def main():
                         else:
                             publish(api, env, upload_approval=args.authorize_private_upload)
                     finally:
-                        for name in execution.CONFIG:
+                        for name in SIGNING_CONFIG:
                             env.pop(name, None)
                         if work.exists():
                             with closed_environment(env):
@@ -788,7 +798,9 @@ def main():
                 os.close(descriptor)
         print('Private candidate stage completed; installation and acceptance remain separate.')
         return 0
-    except BaseException:
+    except (Refusal, app_credentials.Refusal, controls.Rejected, delivery.DeliveryError,
+            assembly.Refusal, assembly.runtime.BuildRefused, notary.Refusal, notary.assembly.runtime.BuildRefused,
+            OSError, ValueError, subprocess.SubprocessError):
         print('Private candidate stage refused. Retain the attempt and allocation; reconcile privately before retry.', file=sys.stderr)
         return 1
     finally:

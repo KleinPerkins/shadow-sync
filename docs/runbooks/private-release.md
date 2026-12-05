@@ -69,13 +69,19 @@ values to the `sign` stage. Each authorization names its own operation.
 --authorize-notarization notarize@TAG@FULL_MERGED_MAIN_SHA@ATTEMPT_ID@PREPARED_SHA256
 ```
 
-The owner-owned mode-0600 credentials JSON has eight keys. Set
-`APPLE_CERTIFICATE` to the base64-encoded PKCS#12 certificate and supply
-`APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`,
-`APPLE_PASSWORD`, `APPLE_TEAM_ID`, `SPARKLE_PRIVATE_ED_KEY` and
-`SPARKLE_PUBLIC_ED_KEY`. Keep the values on the signing host.
-Pass its path as `--credentials` to `sign`. This stage is the only one that
-accepts the credentials file. The tool checks both approvals before opening it.
+On the signing host, the owner provisions a dedicated, unlocked mode-0600
+keychain in a private owner directory outside Git. Put the Developer ID
+Application identity and the stored Apple notarization profile in that keychain
+and include the keychain in the signing account's user search list. The release
+tool uses the existing profile and leaves the keychain in the owner's custody.
+[Apple's notarization profile documentation](https://developer.apple.com/documentation/technotes/tn3147-migrating-to-the-latest-notarization-tool)
+
+The owner-owned mode-0600 signing JSON has six keys. Supply `SIGNING_KEYCHAIN`
+as the absolute keychain path, `NOTARY_PROFILE` as the stored profile name,
+`APPLE_SIGNING_IDENTITY`, `APPLE_TEAM_ID`, `SPARKLE_PRIVATE_ED_KEY` and
+`SPARKLE_PUBLIC_ED_KEY`. Pass its path as `--credentials` to `sign`. The tool
+checks both approvals before opening the file and passes the Sparkle private key
+to the signer on standard input.
 
 The signing stage Developer ID signs the application, lifecycle coordinator and
 bundled runtime, notarizes and staples the app and disk image, checks Gatekeeper
