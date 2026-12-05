@@ -39,7 +39,7 @@ def approval(work, operation):
     return f'{operation}@{PUBLIC_RESERVATION}@17@{module.sha(work / receipt)}'
 
 
-class FakeGitHub:
+class FakeGitHub(module.GitHub):
     def __init__(self):
         self.writes = []
         self.data = {
@@ -64,6 +64,8 @@ class FakeGitHub:
         if method == 'GET':
             if path in self.data:
                 return copy.deepcopy(self.data[path])
+            if path.endswith('per_page=100&page=1'):
+                return self.first_page(path.removesuffix('per_page=100&page=1').rstrip('?&'))
             if missing:
                 return None
             raise AssertionError(path)
@@ -87,15 +89,15 @@ class FakeGitHub:
             return copy.deepcopy(self.data[path])
         raise AssertionError(path)
 
-    def pages(self, path, key=None):
+    def first_page(self, path):
         if path.endswith('/pulls'):
             return [dict(merged_at='fixture', merge_commit_sha=REVISION, base={'ref': 'main', 'repo': {'id': module.REPO_ID}})]
         if path.startswith('/actions/workflows/ci.yml/runs?'):
-            return [copy.deepcopy(self.run)]
+            return {'workflow_runs': [copy.deepcopy(self.run)]}
         if '/check-runs?' in path:
-            return [copy.deepcopy(self.check)]
+            return {'check_runs': [copy.deepcopy(self.check)]}
         if path.startswith('/actions/runs/'):
-            return [copy.deepcopy(self.job)]
+            return {'jobs': [copy.deepcopy(self.job)]}
         return copy.deepcopy({'/tags': self.tags, '/releases': self.releases, '/releases/12/assets': self.assets}[path])
 
 
