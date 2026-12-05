@@ -34,6 +34,7 @@ REPO_ID = 1442961455
 API = 'https://api.github.com/repos/' + REPO
 SIGNING_CONFIG = ('SIGNING_KEYCHAIN', 'NOTARY_PROFILE', 'APPLE_TEAM_ID', 'APPLE_SIGNING_IDENTITY',
                   'SPARKLE_PRIVATE_ED_KEY', 'SPARKLE_PUBLIC_ED_KEY')
+STAGE_SECONDS = {'prepare': 5400, 'sign': 5400, 'publish': 1800, 'cleanup': 600}
 
 
 def load(name):
@@ -802,6 +803,10 @@ def interrupted(_signal, _frame):
     raise SystemExit(128 + signal.SIGTERM)
 
 
+def deadline_expired(_signal, _frame):
+    raise Refusal('release-stage-deadline')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('stage', choices=('prepare', 'sign', 'publish', 'cleanup'))
@@ -822,8 +827,15 @@ def main():
     parser.add_argument('--credentials', type=Path, help='Private mode-0600 signing JSON; sign only')
     args = parser.parse_args()
     old_mask = os.umask(0o077)
-    old_handler = signal.getsignal(signal.SIGTERM)
+    old_term = signal.getsignal(signal.SIGTERM)
+    old_alarm = signal.getsignal(signal.SIGALRM)
+    deadline_started = False
     try:
+        require(signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0), 'existing-stage-timer')
+        signal.signal(signal.SIGTERM, interrupted)
+        signal.signal(signal.SIGALRM, deadline_expired)
+        deadline_started = True
+        signal.setitimer(signal.ITIMER_REAL, STAGE_SECONDS[args.stage])
         env = dict(os.environ, RELEASE_SOURCE_REVISION=args.source_revision, RELEASE_ATTEMPT_ID=args.attempt_id,
                    RELEASE_WORK_DIRECTORY=str(args.work_directory), RELEASE_DELIVERY_CONFIG=str(args.delivery_config or ''),
                    RELEASE_TARGET_SYSTEM_BUILD=args.target_system_build or '')
@@ -850,7 +862,6 @@ def main():
                 require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
                         and info.st_size == 0 and stat.S_IMODE(info.st_mode) == 0o600, 'attempt-lock')
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                signal.signal(signal.SIGTERM, interrupted)
                 if args.stage == 'cleanup':
                     if work.exists(): execution.cleanup(work)
                 else:
@@ -883,8 +894,11 @@ def main():
         print('Private candidate stage refused. Retain the attempt and allocation; reconcile privately before retry.', file=sys.stderr)
         return 1
     finally:
+        if deadline_started:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, old_alarm)
+        signal.signal(signal.SIGTERM, old_term)
         os.umask(old_mask)
-        signal.signal(signal.SIGTERM, old_handler)
 
 
 if __name__ == '__main__':

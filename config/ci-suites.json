@@ -3501,6 +3501,7 @@
           "test_release_candidate.CommandEnvironmentTests.test_separate_stages_use_all_real_helper_boundaries_with_closed_environments",
           "test_release_candidate.CommandEnvironmentTests.test_sign_closes_environment_before_real_credential_read_and_signer",
           "test_release_candidate.CommandEnvironmentTests.test_sign_refuses_an_unselected_owner_keychain_before_signing",
+          "test_release_candidate.CommandEnvironmentTests.test_stage_deadline_retains_the_attempt_and_disarms_the_timer",
           "test_release_candidate.OwnerControlsTests.test_github_client_refuses_redirect_handler_and_changed_response_url",
           "test_release_candidate.OwnerControlsTests.test_github_reservation_transport_rejects_other_tags_sources_and_public_releases",
           "test_release_candidate.OwnerControlsTests.test_live_owner_controls_and_no_app_capability",

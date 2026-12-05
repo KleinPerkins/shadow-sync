@@ -108,6 +108,9 @@ identifier uses hyphens in place of the public tag version's dots.
 
 Durable allocation, signing and publication intents mark attempted side effects.
 Keep those intents, accepted notarization IDs and the exact bytes they reference.
+Preparation and signing each have a 90-minute stage deadline. Private upload
+has 30 minutes and explicit local cleanup has 10 minutes. Interruption and
+deadline expiry release process locks and preserve the attempt for reconciliation.
 An interrupted provider request can have succeeded. Reconcile the recorded
 identity before any further write, using the owner-operated service and the
 recorded attempt. The notarization helper's resume path requires recorded

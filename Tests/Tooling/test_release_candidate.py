@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
 import tempfile
 import time
 import sqlite3
@@ -1014,6 +1015,19 @@ class CommandEnvironmentTests(unittest.TestCase):
         with mock.patch.object(module, 'prepare', side_effect=RuntimeError('fixture unexpected failure')):
             with self.assertRaisesRegex(RuntimeError, 'fixture unexpected failure'):
                 self.invoke('prepare')
+        self.assertFalse(self.api.writes)
+
+    def test_stage_deadline_retains_the_attempt_and_disarms_the_timer(self):
+        def expire(*args, **kwargs):
+            self.work.mkdir(mode=0o700)
+            self.record(self.work / 'allocation-intent.json', {'fixture': True})
+            self.assertGreater(signal.getitimer(signal.ITIMER_REAL)[0], 0)
+            signal.raise_signal(signal.SIGALRM)
+
+        with mock.patch.object(module, 'prepare', side_effect=expire):
+            self.assertEqual(self.invoke('prepare'), 1)
+        self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0))
+        self.assertTrue((self.work / 'allocation-intent.json').is_file())
         self.assertFalse(self.api.writes)
 
     def test_sign_refuses_an_unselected_owner_keychain_before_signing(self):
