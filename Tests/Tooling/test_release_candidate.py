@@ -221,6 +221,12 @@ class ReleaseCandidateTests(unittest.TestCase):
             module.admission(self.api, ENV)
         self.assertFalse(self.api.writes)
 
+    def test_refuses_malformed_remote_admission_evidence(self):
+        self.api.run.pop('run_number')
+        with self.assertRaisesRegex(module.Refusal, 'malformed-github-admission-evidence'):
+            module.admission(self.api, ENV)
+        self.assertFalse(self.api.writes)
+
     def test_ci_wrong_app_source_attempt_or_incomplete_refuses(self):
         for target, key, value in [('run', 'conclusion', 'failure'), ('run', 'status', 'in_progress'),
                 ('run', 'event', 'pull_request'), ('run', 'head_sha', '3' * 40),
@@ -646,6 +652,9 @@ class ReleaseCandidateTests(unittest.TestCase):
         api = module.GitHub('fixture')
         with mock.patch.object(api, 'request', side_effect=[list(range(100)), [100]]) as request:
             self.assertEqual(api.pages('/tags'), list(range(101)))
+        with mock.patch.object(api, 'request', return_value=[]), \
+                self.assertRaisesRegex(module.Refusal, 'api-pagination-envelope'):
+            api.pages('/actions/runs/17/jobs', 'jobs')
         self.assertEqual(request.call_args_list[-1].args[0], '/tags?per_page=100&page=2')
 
 

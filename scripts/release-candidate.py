@@ -255,6 +255,7 @@ class GitHub:
         rows = []
         for page in range(1, 101):
             value = self.request(path + ('&' if '?' in path else '?') + 'per_page=100&page=' + str(page))
+            require(key is None or isinstance(value, dict) and key in value, 'api-pagination-envelope')
             chunk = value[key] if key else value
             require(type(chunk) is list and len(chunk) <= 100, 'api-pagination')
             rows.extend(chunk)
@@ -330,6 +331,13 @@ def admission(api, env, expected=None):
     revision = context(env)
     digest = source(revision)
     require(expected is None or expected == digest, 'source-changed')
+    try:
+        return remote_admission(api, env, revision, digest)
+    except (KeyError, TypeError, AttributeError, IndexError):
+        raise Refusal('malformed-github-admission-evidence') from None
+
+
+def remote_admission(api, env, revision, digest):
     principal = api.request('/owner-principal')
     require(principal.get('login') == 'KleinPerkins' and principal.get('id') == 49759187
             and principal.get('type') == 'User', 'owner-allocation-principal')
