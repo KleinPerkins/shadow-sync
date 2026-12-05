@@ -673,8 +673,15 @@ class PrivateBoundaryTests(unittest.TestCase):
             verifier = module.load('ci-shards')
             with mock.patch.object(module, 'ROOT', root), mock.patch.object(module, 'load', return_value=verifier):
                 self.assertRegex(module.source(revision), r'^[0-9a-f]{64}$')
+                ordinary = root / 'untracked-input'
+                ordinary.write_text('unreviewed input\n')
+                with self.assertRaisesRegex(module.Refusal, 'untracked-release-source-inputs'):
+                    module.source(revision)
+                ordinary.unlink()
                 ignored = root / 'ignored-input'
                 ignored.write_text('could change the build\n')
+                self.assertEqual(git('ls-files', '--others'), ignored.name)
+                self.assertEqual(git('ls-files', '--others', '--ignored', '--exclude-standard'), ignored.name)
                 with self.assertRaisesRegex(module.Refusal, 'untracked-release-source-inputs'):
                     module.source(revision)
                 ignored.unlink()

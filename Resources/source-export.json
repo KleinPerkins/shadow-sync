@@ -1024,7 +1024,7 @@
     {
       "mode": "100644",
       "path": "Tests/Tooling/test_release_candidate.py",
-      "sha256": "35cd5b3f58d6e32563a95af0819f0ab6807b196fccae67d5ddd45746546bf2de"
+      "sha256": "92321de7812f5e2f85d4d2f2c3423f82a9ec490a29d64d5d4c970d9ae543ec0c"
     },
     {
       "mode": "100644",
@@ -1254,7 +1254,7 @@
     {
       "mode": "100644",
       "path": "scripts/release-candidate.py",
-      "sha256": "e35ddc0bde226296596110940b07fba6c081ddc1cb13aef8771d682308bc1e4f"
+      "sha256": "010e59ed8d3ca76dc97c625d723983c188aba3b42ee1c55424988cd4f656425f"
     },
     {
       "mode": "100644",

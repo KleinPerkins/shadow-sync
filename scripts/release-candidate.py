@@ -224,11 +224,14 @@ def source(revision):
         environment = {'PATH': os.defpath, 'LANG': 'C', 'LC_ALL': 'C',
                        'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null',
                        'GIT_CONFIG_SYSTEM': '/dev/null', 'GIT_NO_REPLACE_OBJECTS': '1'}
-        extras = subprocess.run(['/usr/bin/git', '--no-replace-objects', '-c', 'core.fsmonitor=false',
-            '-C', str(ROOT), 'ls-files', '--others', '-z'], env=environment, check=True,
-            capture_output=True, timeout=30).stdout
-        # With no exclude options this includes ignored inputs that a build could see.
-        require(not extras, 'untracked-release-source-inputs')
+        inventory = ['/usr/bin/git', '--no-replace-objects', '-c', 'core.fsmonitor=false',
+                     '-C', str(ROOT), 'ls-files', '--others', '-z']
+        # Reject both the unfiltered inventory and Git's explicit ignored-file
+        # inventory. The unfiltered pass is independent of changing ignore rules.
+        for options in ((), ('--ignored', '--exclude-standard')):
+            extras = subprocess.run([*inventory, *options], env=environment, check=True,
+                                    capture_output=True, timeout=30).stdout
+            require(not extras, 'untracked-release-source-inputs')
 
     require_only_tracked_inputs()
     # This compares HEAD and index membership to the admitted commit, then hashes
