@@ -319,6 +319,12 @@ def admission(api, env, expected=None):
     require(len(checks) == 1 and checks[0]['app']['id'] == 15368
             and checks[0]['head_sha'] == revision and checks[0]['status'] == 'completed'
             and checks[0]['conclusion'] == 'success', 'ci-required-integration')
+    # Reuse the Reviewer App's protected-main verifier. It reconstructs the plan
+    # from the Git objects, validates the aggregate and checks every planned job
+    # and its GitHub Actions check in this exact attempt.
+    ci_api = controls.API(env.get('OWNER_GITHUB_READ_TOKEN'))
+    controls.validate_ci_jobs(ci_api, '/repos/' + REPO, None, revision, run)
+    require(api.request('/git/ref/heads/main')['object']['sha'] == revision, 'main-changed-during-ci-check')
     return dict(revision=revision, source_sha256=digest, ci_run_id=run['id'], ci_run_attempt=run['run_attempt'],
                 ci_check_id=checks[0]['id'], owner_controls=owner_controls)
 

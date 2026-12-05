@@ -25,7 +25,8 @@ module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
 REVISION, DIGEST = '1' * 40, '2' * 64
 TARGET_BUILD = '26Fixture'
-ENV = dict(RELEASE_SOURCE_REVISION=REVISION, RELEASE_ATTEMPT_ID='17', RELEASE_TARGET_SYSTEM_BUILD=TARGET_BUILD)
+ENV = dict(RELEASE_SOURCE_REVISION=REVISION, RELEASE_ATTEMPT_ID='17', RELEASE_TARGET_SYSTEM_BUILD=TARGET_BUILD,
+           OWNER_GITHUB_READ_TOKEN='fixture-owner-read')
 
 ADMITTED = dict(revision=REVISION, source_sha256=DIGEST, ci_run_id=9, ci_run_attempt=1, ci_check_id=7, owner_controls={'synthetic': True})
 META = dict(version='0.10.0', build='15', tag='candidate-v0.10.0-build15')
@@ -139,6 +140,8 @@ class ReleaseCandidateTests(unittest.TestCase):
         self.patch('source', return_value=DIGEST)
         self.patch('qualified_target', return_value=TARGET_BUILD)
         self.immutable = self.patch('immutable_enabled', return_value=ADMITTED['owner_controls'])
+        ci = mock.patch.object(module.controls, 'validate_ci_jobs')
+        self.complete_ci = ci.start(); self.addCleanup(ci.stop)
         self.configuration = self.patch('private_configuration', return_value={})
         self.patch('prepare_signer', side_effect=lambda work: (work / 'sign_update').write_bytes(b'fixture signer'))
         signer = mock.patch.object(module.execution, 'SIGNER_SHA256', hashlib.sha256(b'fixture signer').hexdigest())
@@ -200,6 +203,16 @@ class ReleaseCandidateTests(unittest.TestCase):
 
     def test_complete_ci_and_immutable_admission(self):
         self.assertEqual(module.admission(self.api, ENV), ADMITTED)
+        ci_api, prefix, pr, revision, run = self.complete_ci.call_args.args
+        self.assertEqual(ci_api.token, ENV['OWNER_GITHUB_READ_TOKEN'])
+        self.assertFalse(ci_api.writable)
+        self.assertEqual((prefix, pr, revision, run), ('/repos/' + module.REPO, None, REVISION, self.api.run))
+        self.assertFalse(self.api.writes)
+
+    def test_refuses_an_aggregate_check_without_complete_canonical_ci(self):
+        self.complete_ci.side_effect = module.controls.Rejected('fixture canonical shard omitted')
+        with self.assertRaisesRegex(module.controls.Rejected, 'fixture canonical shard omitted'):
+            module.admission(self.api, ENV)
         self.assertFalse(self.api.writes)
 
     def test_ci_wrong_app_source_attempt_or_incomplete_refuses(self):
@@ -753,6 +766,7 @@ class CommandEnvironmentTests(unittest.TestCase):
         self.stack.enter_context(mock.patch.object(module, 'source', return_value=DIGEST))
         self.stack.enter_context(mock.patch.object(module, 'qualified_target', return_value=TARGET_BUILD))
         self.stack.enter_context(mock.patch.object(module, 'immutable_enabled', return_value=ADMITTED['owner_controls']))
+        self.stack.enter_context(mock.patch.object(module.controls, 'validate_ci_jobs'))
         self.stack.enter_context(mock.patch.object(module, 'GitHub', return_value=self.api))
         # Only the synthetic executable identity is substituted. The real
         # child-launch arguments and environment still pass through Popen.

@@ -3541,6 +3541,7 @@
           "test_release_candidate.ReleaseCandidateTests.test_public_target_changed_bytes_and_missing_signature_refuse_before_provider",
           "test_release_candidate.ReleaseCandidateTests.test_publication_intent_creation_failure_precedes_provider",
           "test_release_candidate.ReleaseCandidateTests.test_publication_intent_sync_failure_retains_attempt_without_retry",
+          "test_release_candidate.ReleaseCandidateTests.test_refuses_an_aggregate_check_without_complete_canonical_ci",
           "test_release_candidate.ReleaseCandidateTests.test_signing_cannot_reach_apple_without_separate_exact_approvals"
         ],
         "kind": "static"
