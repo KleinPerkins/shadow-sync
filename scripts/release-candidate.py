@@ -312,7 +312,7 @@ def immutable_enabled(env):
                 and row.get('bypass_actors') == []
                 and set(row.get('conditions', {})) == {'ref_name'}
                 and row['conditions']['ref_name'].get('exclude') == []
-                and any(name in ('~ALL', 'refs/tags/candidate-v*', 'refs/tags/' + metadata()['tag'])
+                and any(name in ('~ALL', 'refs/tags/candidate-v*')
                         for name in row['conditions']['ref_name'].get('include', []))
                 and {'update', 'deletion'} <= {rule['type'] for rule in row.get('rules', [])}):
             protected_ids.append(row['id'])
@@ -511,6 +511,7 @@ def signing_configuration(env):
 def sign(api, env, *, signing_approval=None, notarization_approval=None):
     work, prepared = prepared_attempt(env)
     require_signing_approvals(work, prepared, signing_approval, notarization_approval)
+    private_configuration(env)
     observed_admission = admission(api, env, prepared['source_sha256'])
     require(observed_admission == {k: prepared[k] for k in
             ('revision', 'source_sha256', 'ci_run_id', 'ci_run_attempt', 'ci_check_id', 'owner_controls')}, 'signing-admission-changed')
@@ -802,17 +803,18 @@ def main():
                         help='Explicit owner approval for uploading artifacts bound to the private manifest')
     parser.add_argument('--target-system-build', help='Exact qualified destination macOS build')
     parser.add_argument('--work-directory', required=True, type=Path)
-    parser.add_argument('--delivery-config', required=True, type=Path)
+    parser.add_argument('--delivery-config', type=Path, help='Required for preparation, signing, and upload')
     parser.add_argument('--credentials', type=Path, help='Private mode-0600 signing JSON; sign only')
     args = parser.parse_args()
     old_mask = os.umask(0o077)
     old_handler = signal.getsignal(signal.SIGTERM)
     try:
         env = dict(os.environ, RELEASE_SOURCE_REVISION=args.source_revision, RELEASE_ATTEMPT_ID=args.attempt_id,
-                   RELEASE_WORK_DIRECTORY=str(args.work_directory), RELEASE_DELIVERY_CONFIG=str(args.delivery_config),
+                   RELEASE_WORK_DIRECTORY=str(args.work_directory), RELEASE_DELIVERY_CONFIG=str(args.delivery_config or ''),
                    RELEASE_TARGET_SYSTEM_BUILD=args.target_system_build or '')
         with closed_environment(env):
             revision = context(env)
+            require(args.stage == 'cleanup' or args.delivery_config is not None, 'explicit-delivery-configuration')
             if args.stage == 'prepare':
                 require_public_reservation(args.authorize_public_reservation, metadata()['tag'], revision)
             else:
@@ -837,7 +839,6 @@ def main():
                 if args.stage == 'cleanup':
                     if work.exists(): execution.cleanup(work)
                 else:
-                    private_configuration(env)
                     api = GitHub(env.get('GH_TOKEN'), public_reservation=args.authorize_public_reservation)
                     try:
                         if args.stage == 'prepare':

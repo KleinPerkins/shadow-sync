@@ -938,7 +938,9 @@ class CommandEnvironmentTests(unittest.TestCase):
 
     def invoke(self, stage, *, public_reservation=PUBLIC_RESERVATION, effect_approvals=True):
         argv = ['release-candidate.py', stage, '--source-revision', REVISION, '--attempt-id', '17', '--target-system-build', TARGET_BUILD,
-            '--work-directory', str(self.work), '--delivery-config', str(self.config_path)]
+            '--work-directory', str(self.work)]
+        if stage != 'cleanup':
+            argv += ['--delivery-config', str(self.config_path)]
         if stage == 'sign':
             argv += ['--credentials', str(self.credentials_path)]
             if effect_approvals:
@@ -980,6 +982,13 @@ class CommandEnvironmentTests(unittest.TestCase):
         self.assertEqual(self.invoke('prepare'), 1)
         self.assertFalse(self.api.writes)
         self.assertFalse(self.work.exists())
+
+    def test_cleanup_works_without_delivery_configuration_or_provider_proof(self):
+        self.seed()
+        self.config_path.unlink()
+        with mock.patch.object(module, 'private_configuration', side_effect=AssertionError('provider access')), \
+                mock.patch.object(module, 'GitHub', side_effect=AssertionError('GitHub access')):
+            self.assertEqual(self.invoke('cleanup'), 0)
 
     def test_sign_closes_environment_before_real_credential_read_and_signer(self):
         self.seed()
@@ -1125,7 +1134,8 @@ class OwnerControlsTests(unittest.TestCase):
                                              require_successor_only=True)
             for path, field, bad in [('/owner-principal', 'type', 'Bot'),
                     ('/immutable-releases', 'enabled', False), ('/rulesets/1', 'bypass_actors', [{'actor_id': 1}]),
-                    ('/rulesets/1', 'enforcement', 'disabled')]:
+                    ('/rulesets/1', 'enforcement', 'disabled'),
+                    ('/rulesets/1', 'conditions', {'ref_name': {'include': ['refs/tags/' + META['tag']], 'exclude': []}})]:
                 original = values[path][field]; values[path][field] = bad
                 with self.subTest(path=path, field=field), self.assertRaises(module.Refusal):
                     module.immutable_enabled(dict(OWNER_GITHUB_READ_TOKEN='fixture'))
