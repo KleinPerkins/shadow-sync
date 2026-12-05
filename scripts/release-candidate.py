@@ -292,7 +292,8 @@ def source(revision):
 
 
 def immutable_enabled(env):
-    # Explicit owner read capability, never the reviewer App or write client.
+    # Observe administrative settings through a GET-only client. The owner's
+    # main-branch exception is not a non-bypass claim about this credential.
     client = GitHub(env.get('OWNER_GITHUB_READ_TOKEN', ''), read_only=True)
     principal = client.request('/owner-principal')
     repo = client.request('')
@@ -312,6 +313,7 @@ def immutable_enabled(env):
         rulesets.append(row)
         if (row.get('target') == 'tag' and row.get('enforcement') == 'active'
                 and row.get('bypass_actors') == []
+                and row.get('current_user_can_bypass') == 'never'
                 and set(row.get('conditions', {})) == {'ref_name'}
                 and row['conditions']['ref_name'].get('exclude') == []
                 and any(name in ('~ALL', 'refs/tags/candidate-v*')
@@ -348,6 +350,15 @@ def remote_admission(api, env, revision, digest):
     head = api.request('/git/ref/heads/main')['object']
     require(head['type'] == 'commit' and head['sha'] == revision, 'main-changed')
     owner_controls = immutable_enabled(env)
+    # GitHub supplies caller-specific proof for the same allocation credential
+    # that would write the tag. An absent status is not evidence of non-bypass.
+    protected_ids = owner_controls['protected_tag_ruleset_ids']
+    require(protected_ids, 'allocation-tag-protection-missing')
+    for ruleset_id in protected_ids:
+        rule = api.request('/rulesets/' + str(ruleset_id))
+        require(rule.get('id') == ruleset_id and rule.get('target') == 'tag'
+                and rule.get('enforcement') == 'active' and rule.get('current_user_can_bypass') == 'never',
+                'allocation-token-tag-bypass-unproven')
     prs = api.pages('/commits/' + revision + '/pulls')
     require(any(row.get('merged_at') and row.get('merge_commit_sha') == revision
                 and row.get('base', {}).get('ref') == 'main'

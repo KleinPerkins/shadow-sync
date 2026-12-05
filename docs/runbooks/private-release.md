@@ -32,7 +32,8 @@ out of provider subprocesses.
 Supply the owner GitHub read token as `OWNER_GITHUB_READ_TOKEN` and the
 allocation token as `GH_TOKEN` through owner-managed environment settings. The command verifies the human repository
 owner, protected main, immutable releases and active no-bypass candidate tag
-protection. The protected `candidate-v…-build…` namespace records allocated
+protection. GitHub must report that the allocation credential cannot bypass
+that tag protection. The protected `candidate-v…-build…` namespace records allocated
 versions and build numbers. An owner decision for the exact candidate tag and source commit is
 required before creating the public tag and asset-free GitHub draft. Pass
 `--authorize-public-reservation TAG@FULL_MERGED_MAIN_SHA` only after the owner

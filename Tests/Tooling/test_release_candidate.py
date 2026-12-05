@@ -29,7 +29,8 @@ TARGET_BUILD = '26Fixture'
 ENV = dict(RELEASE_SOURCE_REVISION=REVISION, RELEASE_ATTEMPT_ID='17', RELEASE_TARGET_SYSTEM_BUILD=TARGET_BUILD,
            OWNER_GITHUB_READ_TOKEN='fixture-owner-read')
 
-ADMITTED = dict(revision=REVISION, source_sha256=DIGEST, ci_run_id=9, ci_run_attempt=1, ci_check_id=7, owner_controls={'synthetic': True})
+ADMITTED = dict(revision=REVISION, source_sha256=DIGEST, ci_run_id=9, ci_run_attempt=1, ci_check_id=7,
+                owner_controls={'protected_tag_ruleset_ids': [1], 'synthetic': True})
 META = dict(version='0.10.0', build='15', tag='candidate-v0.10.0-build15')
 PUBLIC_RESERVATION = META['tag'] + '@' + REVISION
 PRIVATE_ID = 'candidate-v0-10-0-build15'
@@ -49,6 +50,7 @@ class FakeGitHub(module.GitHub):
             '/git/ref/heads/main': {'object': {'type': 'commit', 'sha': REVISION,
                 'url': module.API + '/git/commits/' + REVISION}},
             '/immutable-releases': {'enabled': True, 'enforced_by_owner': False},
+            '/rulesets/1': dict(id=1, target='tag', enforcement='active', current_user_can_bypass='never'),
             '/releases/latest': None,
         }
         self.run = dict(id=9, run_number=3, run_attempt=1, head_sha=REVISION, head_branch='main', event='push',
@@ -226,6 +228,14 @@ class ReleaseCandidateTests(unittest.TestCase):
         self.api.run.pop('run_number')
         with self.assertRaisesRegex(module.Refusal, 'malformed-github-admission-evidence'):
             module.admission(self.api, ENV)
+        self.assertFalse(self.api.writes)
+
+    def test_allocation_token_needs_server_reported_tag_non_bypass(self):
+        for status in (None, 'always', 'pull_requests_only'):
+            with self.subTest(status=status):
+                self.api.data['/rulesets/1']['current_user_can_bypass'] = status
+                with self.assertRaisesRegex(module.Refusal, 'allocation-token-tag-bypass-unproven'):
+                    module.admission(self.api, ENV)
         self.assertFalse(self.api.writes)
 
     def test_ci_wrong_app_source_attempt_or_incomplete_refuses(self):
@@ -1159,7 +1169,7 @@ class OwnerControlsTests(unittest.TestCase):
         values = {'/owner-principal': dict(login='KleinPerkins', id=49759187, type='User'),
             '': dict(id=module.REPO_ID, full_name=module.REPO, permissions={'admin': True}),
             '/immutable-releases': {'enabled': True},
-            '/rulesets/1': dict(id=1, target='tag', enforcement='active', bypass_actors=[],
+            '/rulesets/1': dict(id=1, target='tag', enforcement='active', bypass_actors=[], current_user_can_bypass='never',
                 conditions={'ref_name': {'include': ['refs/tags/candidate-v*'], 'exclude': []}},
                 rules=[{'type': 'update'}, {'type': 'deletion'}])}
         branch = [{'ruleset_id': 2}]
