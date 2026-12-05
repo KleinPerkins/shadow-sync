@@ -7,6 +7,7 @@ app. Notarization and product qualification are separate release gates. Failed
 outputs are retained in their newly created private directory for diagnosis.
 """
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -52,13 +53,17 @@ RAW_DIRECTORIES = {'Contents', 'Contents/MacOS', 'Contents/Helpers', 'Contents/R
 
 
 def json_file(path):
+    return json_bytes(path.read_bytes())
+
+
+def json_bytes(raw):
     def pairs(rows):
         result = {}
         for key, value in rows:
             require(key not in result, 'duplicate-json-key')
             result[key] = value
         return result
-    return json.loads(path.read_bytes(), object_pairs_hook=pairs)
+    return json.loads(raw, object_pairs_hook=pairs)
 
 
 def private_parent(path):
@@ -77,7 +82,7 @@ def tree(path):
     return rows
 
 
-def build_handoff(path, app, revision, source_digest):
+def build_handoff(path, app, revision, source_digest, *, expected_digest=None):
     # Only the controlled CI/release preparation path produces this handoff.
     # It is local evidence, not a substitute for the exact-revision Actions gate.
     private_parent(path)
@@ -85,12 +90,21 @@ def build_handoff(path, app, revision, source_digest):
             and path.stat().st_uid == os.getuid()
             and app == path.parent / 'production/package/ShadowSync.app', 'build-handoff-path')
     try:
-        receipt = json_file(path)
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+        with os.fdopen(os.open(path, flags), 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
+                    and not info.st_mode & 0o022 and 0 < info.st_size <= 8_388_608, 'build-handoff-file')
+            raw = stream.read(8_388_609)
+            require(len(raw) == info.st_size, 'build-handoff-size')
+        digest = hashlib.sha256(raw).hexdigest()
+        require(expected_digest is None or digest == expected_digest, 'approved-build-handoff')
+        receipt = json_bytes(raw)
         require('production' in receipt['builds'], 'production-build-missing')
         build.verify(receipt, path.parent, {'revision': revision, 'source_sha256': source_digest})
     except Exception:
         raise Refusal('build-handoff-binding') from None
-    return sha(path), receipt['builds']['production']['package']
+    return digest, receipt['builds']['production']['package']
 
 
 def raw_bundle(app, revision, source_digest):
@@ -211,7 +225,8 @@ def assemble(args):
     private_parent(output)
     require(not os.path.lexists(output), 'existing-output')
     build_record = Path(args.build_record)
-    build_digest, built_package = build_handoff(build_record, app, args.source_revision, args.source_sha256)
+    build_digest, built_package = build_handoff(build_record, app, args.source_revision, args.source_sha256,
+                                               expected_digest=getattr(args, 'expected_build_sha256', None))
     app_rows, info = raw_bundle(app, args.source_revision, args.source_sha256)
     require({'ShadowSync.app/' + name: {'sha256': row['sha256'], 'mode': row['mode']}
              for name, row in app_rows.items() if row['kind'] == 'file'} == built_package,

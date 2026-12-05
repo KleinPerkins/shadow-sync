@@ -97,6 +97,8 @@ def notarize(path, directory, label, auth):
     if not intent.exists():
         require(not submitted.exists() and not accepted.exists(), 'orphaned-notary-record')
         record(intent, binding)
+        regular(path)
+        require(sha(path) == binding['sha256'], 'notary-input-changed-before-submission')
         result = command('notary-submit', '/usr/bin/xcrun', 'notarytool', 'submit', path,
                          *auth, '--no-wait', '--output-format', 'json', timeout=300)
         response = json.loads(result.stdout)
@@ -172,6 +174,8 @@ def ticket_inventory(app, before):
 def package(args):
     require(sys.platform == 'darwin' and os.getuid() != 0, 'macos-user-required')
     before, assembly_digest = handoff(args)
+    expected = getattr(args, 'expected_assembly_record', None)
+    require(expected is None or before == expected, 'approved-assembly-handoff')
     auth = credentials(args, before['publisher_team'])
     output = Path(args.output)
     assembly.private_parent(output)

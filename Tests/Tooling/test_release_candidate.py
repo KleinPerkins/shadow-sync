@@ -186,7 +186,7 @@ class ReleaseCandidateTests(unittest.TestCase):
         prepared = self.prepared()
         self.record(self.work / 'credentials-removed.json', dict(revision=REVISION, temporary_credentials_removed=True))
         self.record(self.work / 'assembly/release-assembly.json', {'fixture': True})
-        (self.work / 'notary').mkdir()
+        (self.work / 'notary').mkdir(mode=0o700)
         artifact = self.work / 'notary/ShadowSync-0.10.0-build15-macos-arm64.dmg'
         artifact.write_bytes(b'fixture distribution, not a real DMG')
         artifact.chmod(0o644)
@@ -493,6 +493,21 @@ class ReleaseCandidateTests(unittest.TestCase):
         self.assertEqual(self.provider.query('SELECT release_id FROM channels'), [])
         self.assertTrue((self.work / 'publication-intent.json').is_file())
         self.assertFalse((self.work / 'published.json').exists())
+
+    def test_artifact_drift_during_provider_preflight_refuses_before_deploy(self):
+        _, _, archive, _ = self.private_fixture()
+        query = self.provider.query
+
+        def change_archive(sql, params=()):
+            if 'SELECT t.descriptor_schema' in sql:
+                archive.write_bytes(b'x' * archive.stat().st_size)
+            return query(sql, params)
+
+        with mock.patch.object(module.delivery, 'Cloudflare', return_value=self.provider), \
+                mock.patch.object(self.provider, 'query', side_effect=change_archive), \
+                self.assertRaisesRegex(module.Refusal, 'artifact-drift-before-staging'):
+            module.publish(self.api, self.env, upload_approval=approval(self.work, 'private-upload'))
+        self.assertNotIn('deploy', self.provider.events)
 
     def test_after_both_readbacks_a_changed_worker_refuses_channel_write(self):
         self.private_fixture()

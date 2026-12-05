@@ -132,6 +132,11 @@ class ReleaseAssemblyTests(unittest.TestCase):
         self.assertTrue((Path(self.args.output) / 'release-assembly.json').is_file())
 
     def test_testing_or_wrong_source_metadata_refuses_before_output(self):
+        self.args.expected_build_sha256 = '0' * 64
+        with self.assertRaises(module.Refusal):
+            module.assemble(self.args)
+        self.assertFalse(Path(self.args.output).exists())
+        del self.args.expected_build_sha256
         for key, value in [('ShadowSyncBuildMode', 'testing'), ('ShadowSyncSourceRevision', '4' * 40),
                            ('ShadowSyncSourceInputSHA256', '5' * 64)]:
             old = self.info[key]; self.info[key] = value; self.write_info()

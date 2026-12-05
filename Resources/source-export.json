@@ -1019,12 +1019,12 @@
     {
       "mode": "100644",
       "path": "Tests/Tooling/test_release_assembly.py",
-      "sha256": "2a3625f53b36b0f90b48df52fc108b19943bb0cef6a13434a7ea88b72618c97e"
+      "sha256": "572662eb0ff568141b6223ebde093b6af3cc9e9568fa657024b47ec249980e00"
     },
     {
       "mode": "100644",
       "path": "Tests/Tooling/test_release_candidate.py",
-      "sha256": "7ca2434b94047f96e46571199c09343d6bf6ca05bb8c4c800d1c667e73c29326"
+      "sha256": "fe28d911e3ebdff364912953a13f4507518bc0bb133c753c08cc42bc70491870"
     },
     {
       "mode": "100644",
@@ -1124,7 +1124,7 @@
     {
       "mode": "100644",
       "path": "scripts/assemble-release-bundle.py",
-      "sha256": "75be2d6947d78dea68c222655d3bf4f1dc22ea6f15fec43635b85e9971add79f"
+      "sha256": "42f62f168f0799028fca20d8dcae2f51fa93d313b77fe22f03b5ec7138202032"
     },
     {
       "mode": "100644",
@@ -1239,7 +1239,7 @@
     {
       "mode": "100644",
       "path": "scripts/notarize-release-bundle.py",
-      "sha256": "311022f1693a2f018927e3216087122c73b9c5495d9fea1cd018582dfd2e408d"
+      "sha256": "0423b8b3998b8719c61292ccf104c6015162ed1f6ecb4f7989ff8b7ab5728f26"
     },
     {
       "mode": "100644",
@@ -1254,7 +1254,7 @@
     {
       "mode": "100644",
       "path": "scripts/release-candidate.py",
-      "sha256": "31d7b0b0e302968f8b15841587b63c681f2b2799ef01d5b48652b50da0066059"
+      "sha256": "94c32b1a5513f3507550c5dda53adb4d096aa2227e1e410b7344809faaec3c72"
     },
     {
       "mode": "100644",

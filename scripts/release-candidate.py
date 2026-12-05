@@ -544,14 +544,17 @@ def sign(api, env, *, signing_approval=None, notarization_approval=None):
     fingerprints = [fingerprint for fingerprint, name in matches if name == env['APPLE_SIGNING_IDENTITY']]
     require(len(fingerprints) == 1, 'unique-signing-identity')
     fingerprint = fingerprints[0]
+    require(prepared_attempt(env) == (work, prepared), 'runtime-signing-inputs-changed')
     with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
         assembly.runtime.build(SimpleNamespace(package=str(work / 'python.pkg'), output=str(work / 'runtime'),
             signing_identity=fingerprint, publisher_team=env['APPLE_TEAM_ID'], allow_ad_hoc_fixture=False))
     args = SimpleNamespace(app=str(work / 'build/production/package/ShadowSync.app'),
         build_record=str(work / 'build/build.json'), runtime_output=str(work / 'runtime'),
         output=str(work / 'assembly'), signing_identity=fingerprint, keychain=str(keychain),
-        publisher_team=env['APPLE_TEAM_ID'], source_revision=prepared['revision'], source_sha256=prepared['source_sha256'])
-    assembly.assemble(args)
+        publisher_team=env['APPLE_TEAM_ID'], source_revision=prepared['revision'], source_sha256=prepared['source_sha256'],
+        expected_build_sha256=prepared['build_sha256'])
+    require(prepared_attempt(env) == (work, prepared), 'bundle-signing-inputs-changed')
+    args.expected_assembly_record = assembly.assemble(args)
     args.assembly, args.output = str(work / 'assembly'), str(work / 'notary')
     args.notary_profile, args.resume = profile, False
     notary.package(args)
@@ -658,6 +661,9 @@ def detached_assets(work, prepared, env, observed_admission):
         notary.regular(path, delivery.MAX_ARCHIVE)
         require(0 < path.stat().st_size <= delivery.MAX_ARCHIVE, 'empty-or-large-artifact')
         before = sha(path)
+        with attempt_directory(work) as (directory, _):
+            signer_digest, _ = bound_attempt_file(directory, 'sign_update', maximum=10_000_000)
+            require(signer_digest == prepared['signer_sha256'], 'detached-signer-changed')
         signature = execution.command('detached-sign', work / 'sign_update', '--ed-key-file', '-', '-p', path,
                                       input=env['SPARKLE_PRIVATE_ED_KEY'] + '\n').stdout.strip()
         verify_detached(path, env['SPARKLE_PUBLIC_ED_KEY'], signature)
@@ -751,6 +757,11 @@ def publish(api, env, *, upload_approval=None):
                 'WHERE p.app_id=? AND p.release_id=? AND p.kind=? AND p.artifact_sha256=?', identity)
             protocol = {'descriptor_schema': 'shadow-sync/artifact-parts/v2', 'part_size': delivery.PIECE_SIZE}
             require(not previous or previous == [protocol], 'artifact-protocol-conflict')
+            with attempt_directory(path.parent) as (directory, _):
+                current_digest, _ = bound_attempt_file(directory, path.name, maximum=descriptor['size'])
+                require(current_digest == descriptor['sha256'], 'artifact-drift-before-staging')
+            # The staging helper hashes and sizes the bytes it consumes against
+            # this descriptor. A refused stage never reaches provider deploy.
             parts = delivery.stage_artifact(provider.config, path, release_id, kind, descriptor)
             prepared_parts.append((identity, protocol, json.dumps(parts, sort_keys=True, separators=(',', ':'))))
         provider.deploy()

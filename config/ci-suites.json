@@ -3517,6 +3517,7 @@
           "test_release_candidate.ReleaseCandidateTests.test_allocation_refuses_draft_tags_reused_build_and_unknown",
           "test_release_candidate.ReleaseCandidateTests.test_ambiguous_provider_effect_is_retained_and_not_retried",
           "test_release_candidate.ReleaseCandidateTests.test_api_pagination_reads_every_page",
+          "test_release_candidate.ReleaseCandidateTests.test_artifact_drift_during_provider_preflight_refuses_before_deploy",
           "test_release_candidate.ReleaseCandidateTests.test_assembly_notary_and_distribution_substitution_refuse",
           "test_release_candidate.ReleaseCandidateTests.test_changed_prepared_inputs_refuse_signing",
           "test_release_candidate.ReleaseCandidateTests.test_changed_reservation_or_public_assets_blocks_provider",
