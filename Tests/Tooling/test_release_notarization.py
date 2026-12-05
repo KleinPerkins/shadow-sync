@@ -209,10 +209,18 @@ class ReleaseNotarizationTests(unittest.TestCase):
         self.assertEqual(len(self.submissions), 1)
 
     def test_changed_submission_bytes_refuse_on_resume(self):
-        self.fail_stage = 'notary-wait'
-        with self.assertRaises(module.Refusal): module.package(self.args)
-        (Path(self.args.output) / 'submission.zip').write_bytes(b'changed')
-        self.fail_stage = None; self.args.resume = True
+        def change_during_submit(stage, *args, **kwargs):
+            result = self.command(stage, *args, **kwargs)
+            if stage == 'notary-submit':
+                Path(args[3]).write_bytes(b'changed')
+            return result
+
+        with mock.patch.object(module, 'command', side_effect=change_during_submit):
+            with self.assertRaisesRegex(module.Refusal, 'notary-input-changed-during-submission'):
+                module.package(self.args)
+        self.assertTrue((Path(self.args.output) / 'app-submitted.json').is_file())
+        self.assertFalse(any(stage == 'notary-wait' for stage, _ in self.calls))
+        self.args.resume = True
         with self.assertRaisesRegex(module.Refusal, 'app-archive-binding'): module.package(self.args)
         self.assertEqual(len(self.submissions), 1)
 

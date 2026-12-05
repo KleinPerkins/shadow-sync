@@ -1039,7 +1039,7 @@
     {
       "mode": "100644",
       "path": "Tests/Tooling/test_release_notarization.py",
-      "sha256": "cb227e2536189b502157e6c95d6d65a35f161cc086e94138cb81f4fd37b3418e"
+      "sha256": "93e27b6b9dd99e9f6f919cb2ce484bb7636fd3c42d43e5ae4699d1f5fc6d80eb"
     },
     {
       "path": "Tests/Tooling/test_runtime_suite_inventory.py",
@@ -1239,7 +1239,7 @@
     {
       "mode": "100644",
       "path": "scripts/notarize-release-bundle.py",
-      "sha256": "0423b8b3998b8719c61292ccf104c6015162ed1f6ecb4f7989ff8b7ab5728f26"
+      "sha256": "9aeed242c0152a1e3880e4d77ee0236504e30ab532543fd08bb1f9d161a93ef3"
     },
     {
       "mode": "100644",
