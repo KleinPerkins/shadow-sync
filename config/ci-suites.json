@@ -3536,6 +3536,7 @@
           "test_release_candidate.ReleaseCandidateTests.test_prepare_refuses_credentials_before_any_api",
           "test_release_candidate.ReleaseCandidateTests.test_prepare_refuses_unqualified_destination_before_allocation",
           "test_release_candidate.ReleaseCandidateTests.test_prepare_requires_approval_for_the_exact_public_tag_and_source",
+          "test_release_candidate.ReleaseCandidateTests.test_prepared_attempt_refuses_an_aliased_input_with_identical_bytes",
           "test_release_candidate.ReleaseCandidateTests.test_private_publish_uses_existing_delivery_and_never_uploads_public_assets",
           "test_release_candidate.ReleaseCandidateTests.test_private_upload_refuses_missing_or_stale_manifest_approval",
           "test_release_candidate.ReleaseCandidateTests.test_public_target_changed_bytes_and_missing_signature_refuse_before_provider",

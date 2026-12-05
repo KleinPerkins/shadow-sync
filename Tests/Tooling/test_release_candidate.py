@@ -357,6 +357,15 @@ class ReleaseCandidateTests(unittest.TestCase):
         (self.work / 'python.pkg').write_bytes(b'changed')
         with self.assertRaises(module.Refusal): module.prepared_attempt(self.env)
 
+    def test_prepared_attempt_refuses_an_aliased_input_with_identical_bytes(self):
+        self.prepared()
+        package = self.work / 'python.pkg'
+        original = self.root / 'same-bytes.pkg'
+        package.rename(original)
+        package.symlink_to(original)
+        with self.assertRaises(OSError):
+            module.prepared_attempt(self.env)
+
     def test_assembly_notary_and_distribution_substitution_refuse(self):
         prepared, package, artifact = self.packaged()
         for key, value in [('revision', '3' * 40), ('source_sha256', '3' * 64),

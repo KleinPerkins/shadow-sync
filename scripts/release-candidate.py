@@ -162,6 +162,49 @@ def require_signing_approvals(work, prepared, signing_approval, notarization_app
     require_attempt_approval(notarization_approval, 'notarize', prepared, prepared_sha256)
 
 
+@contextmanager
+def attempt_directory(work):
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    descriptor = os.open(work, flags)
+    try:
+        opened = os.fstat(descriptor)
+        require(opened.st_uid == os.getuid() and stat.S_IMODE(opened.st_mode) == 0o700, 'private-attempt')
+
+        def recheck():
+            current = work.lstat()
+            require(os.path.samestat(opened, current) and current.st_mode == opened.st_mode
+                    and current.st_uid == opened.st_uid, 'attempt-directory-changed')
+
+        recheck()
+        yield descriptor, recheck
+        recheck()
+    finally:
+        os.close(descriptor)
+
+
+def bound_attempt_file(directory, name, *, maximum, read_record=False):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+    with os.fdopen(os.open(name, flags, dir_fd=directory), 'rb') as stream:
+        before = os.fstat(stream.fileno())
+        require(stat.S_ISREG(before.st_mode) and before.st_uid == os.getuid() and before.st_nlink == 1
+                and not before.st_mode & 0o022 and 0 < before.st_size <= maximum, 'private-attempt-input')
+        raw = stream.read(maximum + 1) if read_record else None
+        digest = hashlib.sha256()
+        if raw is None:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+                digest.update(chunk)
+                require(stream.tell() <= before.st_size, 'attempt-input-grew')
+        else:
+            digest.update(raw)
+        current = os.stat(name, dir_fd=directory, follow_symlinks=False)
+        after = os.fstat(stream.fileno())
+        require(stream.tell() == before.st_size and os.path.samestat(before, current)
+                and after.st_mode == current.st_mode == before.st_mode
+                and after.st_ctime_ns == current.st_ctime_ns == before.st_ctime_ns,
+                'attempt-input-changed')
+        return digest.hexdigest(), raw
+
+
 class GitHub:
     def __init__(self, token, *, read_only=False, public_reservation=None):
         require(isinstance(token, str) and token and '\n' not in token, 'github-token')
@@ -374,7 +417,8 @@ def prepare(api, env, *, public_reservation=None):
     unallocated(api, release)
     work = work_directory(env)
     require(not os.path.lexists(work), 'existing-release-attempt')
-    work.mkdir(mode=0o700)
+    with attempt_directory(work.parent) as (parent, _):
+        os.mkdir(work.name, mode=0o700, dir_fd=parent)
     with closed_environment(env):
         require(source(revision) == admitted['source_sha256'], 'build-source-changed')
         assembly.build.prepare(work / 'build', admitted, 'package-contract')
@@ -412,18 +456,31 @@ def prepare(api, env, *, public_reservation=None):
 
 def prepared_attempt(env):
     work = work_directory(env)
-    require(work.is_dir() and not work.is_symlink() and work.stat().st_uid == os.getuid()
-            and stat.S_IMODE(work.stat().st_mode) == 0o700, 'private-attempt')
-    prepared = read(work / 'prepared.json')
+    with attempt_directory(work) as (directory, _):
+        prepared_sha256, raw = bound_attempt_file(directory, 'prepared.json', maximum=8_388_608, read_record=True)
+        prepared = app_credentials.decode(raw)
+        python_sha256, _ = bound_attempt_file(directory, 'python.pkg', maximum=536_870_912)
+        signer_sha256, _ = bound_attempt_file(directory, 'sign_update', maximum=10_000_000)
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+        build = os.open('build', flags, dir_fd=directory)
+        try:
+            info = os.fstat(build)
+            require(info.st_uid == os.getuid() and not info.st_mode & 0o022, 'private-attempt-build')
+            build_sha256, _ = bound_attempt_file(build, 'build.json', maximum=8_388_608)
+            require(os.path.samestat(info, os.stat('build', dir_fd=directory, follow_symlinks=False)),
+                    'attempt-build-changed')
+        finally:
+            os.close(build)
     require_public_reservation(prepared.get('public_reservation'), prepared['tag'], prepared['revision'])
     require(prepared['revision'] == context(env) and prepared['run_id'] == int(env['RELEASE_ATTEMPT_ID'])
             and prepared['target_system_build'] == qualified_target(env)
             and {k: prepared[k] for k in metadata()} == metadata()
             and prepared['orchestrator_sha256'] == sha(Path(__file__))
-            and prepared['package_sha256'] == sha(work / 'python.pkg')
-            and prepared['build_sha256'] == sha(work / 'build/build.json')
-            and prepared['signer_sha256'] == sha(work / 'sign_update') == execution.SIGNER_SHA256
+            and prepared['package_sha256'] == python_sha256
+            and prepared['build_sha256'] == build_sha256
+            and prepared['signer_sha256'] == signer_sha256 == execution.SIGNER_SHA256
             and prepared['delivery_config_sha256'] == sha(Path(env['RELEASE_DELIVERY_CONFIG'])), 'prepared-inputs-changed')
+    require(sha(work / 'prepared.json') == prepared_sha256, 'attempt-record-changed')
     return work, prepared
 
 
@@ -459,6 +516,8 @@ def sign(api, env, *, signing_approval=None, notarization_approval=None):
             ('revision', 'source_sha256', 'ci_run_id', 'ci_run_attempt', 'ci_check_id', 'owner_controls')}, 'signing-admission-changed')
     require(reserved(api, prepared)['assets'] == [], 'premature-release-assets')
     keychain, profile = signing_configuration(env)
+    require(prepared_attempt(env) == (work, prepared), 'signing-inputs-changed')
+    require_signing_approvals(work, prepared, signing_approval, notarization_approval)
     # The owner provisions the identity and notary profile separately. This
     # attempt opens neither an Apple password nor a certificate export.
     write(work / 'signing-intent.json', dict(revision=prepared['revision'], run_id=prepared['run_id'],
@@ -651,6 +710,7 @@ def publish(api, env, *, upload_approval=None):
     notary.record(work / 'publication-inputs.json', intent)
     write(work / 'publication-intent.json', intent)
     def recheck_admission():
+        require(prepared_attempt(env) == (work, prepared), 'publication-inputs-changed')
         require(sha(work / 'manifest.json') == manifest_sha256, 'approved-manifest-changed')
         require(sha(Path(env['RELEASE_DELIVERY_CONFIG'])) == intent['config_sha256'], 'delivery-config-changed')
         private_configuration(env)
