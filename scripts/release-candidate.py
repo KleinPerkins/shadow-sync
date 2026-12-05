@@ -387,8 +387,9 @@ def unallocated(api, release):
     for tag in {name for name in tags if name.startswith('candidate-v')}:
         parsed = re.fullmatch(r'candidate-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-build([1-9][0-9]*)', tag)
         require(parsed is not None, 'unrecognized-release-allocation')
-        require('.'.join(parsed.groups()[:3]) != release['version']
-                and int(parsed[4]) < int(release['build']), 'version-or-build-allocated')
+        require('.'.join(parsed.groups()[:3]) != release['version'], 'candidate-version-already-allocated')
+        # The private channel advances by numeric build across all versions.
+        require(int(parsed[4]) < int(release['build']), 'candidate-build-not-globally-increasing')
     require(api.request('/git/ref/tags/' + release['tag'], missing=True) is None
             and api.request('/releases/tags/' + release['tag'], missing=True) is None, 'candidate-already-allocated')
 

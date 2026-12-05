@@ -40,6 +40,11 @@ approves that specific reservation. The argument authorizes the two matching
 records and is recorded in the private allocation intent. The qualification
 archive and first-install disk image remain private.
 
+Each reserved version is allocated once. Build numbers increase across all
+candidate versions because the qualification channel advances by numeric build.
+Both tags and drafts count, including an abandoned reservation. If an earlier
+reservation is at or above build 15, this first-candidate tool refuses allocation.
+
 ## Produce the candidate
 
 Choose an unused attempt identifier and an unused child of an owner-private

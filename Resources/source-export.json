@@ -1109,7 +1109,7 @@
     {
       "mode": "100644",
       "path": "docs/runbooks/private-release.md",
-      "sha256": "8eb3fa521fe6cf87ed87ec78b86cd2fb236aff84f51da0912e013b2cde265631"
+      "sha256": "2753e8326542e442cdfe911b994949d25474c876ac51d244c11b169b41c8753f"
     },
     {
       "mode": "100755",
@@ -1254,7 +1254,7 @@
     {
       "mode": "100644",
       "path": "scripts/release-candidate.py",
-      "sha256": "49b37f44f9af4363859309c04977e6999dd68cfb53e7b89c13aff0fb95f67322"
+      "sha256": "1ef0d543fe88dd16c54795e65ce6186884ae137004a09987c2a99965d32458f8"
     },
     {
       "mode": "100644",
