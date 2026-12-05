@@ -89,6 +89,16 @@ def credentials(args, team):
     return ['--keychain-profile', args.notary_profile, '--keychain', args.keychain]
 
 
+def verify_apple_submission(response, log, identifier, binding):
+    # Apple's log attests the bytes its service received. A local pre-submit
+    # hash alone cannot establish which bytes the subprocess actually opened.
+    require(response.get('status') == 'Accepted' and log.get('status') == 'Accepted'
+            and log.get('statusCode') == 0 and log.get('jobId') == identifier
+            and log.get('sha256') == binding['sha256']
+            and log.get('archiveFilename') == binding['filename'] and not log.get('issues'),
+            'notary-not-cleanly-accepted')
+
+
 def notarize(path, directory, label, auth):
     """Resume only the recorded submission for these exact bytes."""
     regular(path)
@@ -97,12 +107,15 @@ def notarize(path, directory, label, auth):
     if not intent.exists():
         require(not submitted.exists() and not accepted.exists(), 'orphaned-notary-record')
         record(intent, binding)
+        regular(path)
+        require(sha(path) == binding['sha256'], 'notary-input-changed-before-submission')
         result = command('notary-submit', '/usr/bin/xcrun', 'notarytool', 'submit', path,
                          *auth, '--no-wait', '--output-format', 'json', timeout=300)
         response = json.loads(result.stdout)
         identifier = response['id']
         require(str(uuid.UUID(identifier)) == identifier.lower(), 'notary-submission-id')
         record(submitted, dict(binding, id=identifier.lower()))
+        require(sha(path) == binding['sha256'], 'notary-input-changed-during-submission')
     require(read_record(intent) == binding, 'notary-input-changed')
     # A process interruption after upload but before recording the ID cannot
     # authorize a second upload. Keep the intent for explicit reconciliation.
@@ -122,10 +135,7 @@ def notarize(path, directory, label, auth):
             require(not os.path.lexists(log_path), 'aliased-notary-log')
             command('notary-log', '/usr/bin/xcrun', 'notarytool', 'log', identifier, *auth, log_path)
         log = read_record(log_path)
-        require(response.get('status') == 'Accepted' and log.get('status') == 'Accepted'
-                and log.get('statusCode') == 0 and log.get('jobId') == identifier
-                and log.get('sha256') == binding['sha256']
-                and log.get('archiveFilename') == path.name and not log.get('issues'), 'notary-not-cleanly-accepted')
+        verify_apple_submission(response, log, identifier, binding)
         require(sha(path) == binding['sha256'], 'submitted-bytes-changed')
         record(accepted, dict(submission, status='Accepted', log_sha256=sha(log_path)))
     result = read_record(accepted)
@@ -172,6 +182,8 @@ def ticket_inventory(app, before):
 def package(args):
     require(sys.platform == 'darwin' and os.getuid() != 0, 'macos-user-required')
     before, assembly_digest = handoff(args)
+    expected = getattr(args, 'expected_assembly_record', None)
+    require(expected is None or before == expected, 'approved-assembly-handoff')
     auth = credentials(args, before['publisher_team'])
     output = Path(args.output)
     assembly.private_parent(output)

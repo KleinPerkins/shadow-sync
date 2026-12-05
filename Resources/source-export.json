@@ -20,6 +20,7 @@
     "Tests/Tooling/test_guardian_registration.py": "Integrate existing runtime assertion cases with original-child custody, isolated fixture namespaces and complete guardian registration; preserve assertions and case IDs.",
     "Tests/Tooling/test_private_delivery.py": "Product-specific private delivery/access component derived from the pinned public source in delivery/PROVENANCE.json; standalone coordinator and acceptance gates, isolated synthetic validation, no live deployment values. Scoped access-file lifecycle and durable non-replaying attempt recovery; no provider or native qualification claim. Validate the final coherent new/original grant snapshot and exact local byte/inode/mode/lock custody before completion; cover final-boundary drift and umask-independent unsafe-directory refusal with synthetic fixtures.",
     "Tests/Tooling/test_release_assembly.py": "Qualify source-bound assembly with synthetic layout, signing and tamper fixtures without using publisher credentials.",
+    "Tests/Tooling/test_release_candidate.py": "Port the owner-local candidate contract to current G1 controls and qualification-only private publication.",
     "Tests/Tooling/test_release_notarization.py": "Use disposable synthetic adapters to verify packaging, byte bindings, retry and refusal paths.",
     "delivery/PROVENANCE.json": "Product-specific private delivery/access component derived from the pinned public source in delivery/PROVENANCE.json; standalone coordinator and acceptance gates, isolated synthetic validation, no live deployment values. Scoped access-file lifecycle and durable non-replaying attempt recovery; no provider or native qualification claim. Validate the final coherent new/original grant snapshot and exact local byte/inode/mode/lock custody before completion; cover final-boundary drift and umask-independent unsafe-directory refusal with synthetic fixtures.",
     "delivery/README.md": "Document the private delivery contract and credential-free fixture scope before candidate orchestration is integrated.",
@@ -29,11 +30,13 @@
     "delivery/web.mjs": "Product-specific private delivery/access component derived from the pinned public source in delivery/PROVENANCE.json; standalone coordinator and acceptance gates, isolated synthetic validation, no live deployment values.",
     "delivery/worker.mjs": "Product-specific private delivery/access component derived from the pinned public source in delivery/PROVENANCE.json; standalone coordinator and acceptance gates, isolated synthetic validation, no live deployment values.",
     "delivery/wrangler.template.json": "Product-specific private delivery/access component derived from the pinned public source in delivery/PROVENANCE.json; standalone coordinator and acceptance gates, isolated synthetic validation, no live deployment values.",
+    "docs/runbooks/private-release.md": "Port the owner-local candidate contract to current G1 controls and qualification-only private publication.",
     "scripts/assemble-release-bundle.py": "Assemble the verified application and policy runtime under a bound Developer ID identity.",
     "scripts/ci-shards.py": "Run mandatory macOS-specific tooling and native fixture groups on standard macOS26 arm64; retain exact-run aggregation and independent full transitions.",
     "scripts/delivery-toolchain.py": "Product-specific private delivery/access component derived from the pinned public source in delivery/PROVENANCE.json; standalone coordinator and acceptance gates, isolated synthetic validation, no live deployment values.",
     "scripts/delivery.py": "Product-specific private delivery/access component derived from the pinned public source in delivery/PROVENANCE.json; standalone coordinator and acceptance gates, isolated synthetic validation, no live deployment values. Preserve copied Free-only private immutable publication and authenticated readback; add a narrow optional source/CI/allocation revalidation callback immediately before channel advancement. Accept a closed optional owner API-token input only for Wrangler children; preserve original HOME authentication without forwarding this input to other helper processes. Scoped access-file lifecycle and durable non-replaying attempt recovery; no provider or native qualification claim. Validate the final coherent new/original grant snapshot and exact local byte/inode/mode/lock custody before completion; cover final-boundary drift and umask-independent unsafe-directory refusal with synthetic fixtures.",
     "scripts/notarize-release-bundle.py": "Preserve accepted submission IDs and exact stapled checkpoints across resumed validation; no publication or installation.",
+    "scripts/release-candidate.py": "Port the owner-local candidate contract to current G1 controls and qualification-only private publication.",
     "scripts/runtime_guardian_executor.py": "Integrate existing runtime assertion cases with original-child custody, isolated fixture namespaces and complete guardian registration; preserve assertions and case IDs."
   },
   "content_commit_binding": "The Git commit containing this manifest binds these file bytes; the manifest has no self-referential tree hash. External delivery evidence records the final manifest-bearing commit/tree.",
@@ -1016,7 +1019,12 @@
     {
       "mode": "100644",
       "path": "Tests/Tooling/test_release_assembly.py",
-      "sha256": "2a3625f53b36b0f90b48df52fc108b19943bb0cef6a13434a7ea88b72618c97e"
+      "sha256": "572662eb0ff568141b6223ebde093b6af3cc9e9568fa657024b47ec249980e00"
+    },
+    {
+      "mode": "100644",
+      "path": "Tests/Tooling/test_release_candidate.py",
+      "sha256": "582ad8ed6ce6bee90ac08ebb230055c5f9d9615917967a2509960e8a5422794c"
     },
     {
       "mode": "100644",
@@ -1031,7 +1039,7 @@
     {
       "mode": "100644",
       "path": "Tests/Tooling/test_release_notarization.py",
-      "sha256": "cb227e2536189b502157e6c95d6d65a35f161cc086e94138cb81f4fd37b3418e"
+      "sha256": "93e27b6b9dd99e9f6f919cb2ce484bb7636fd3c42d43e5ae4699d1f5fc6d80eb"
     },
     {
       "path": "Tests/Tooling/test_runtime_suite_inventory.py",
@@ -1099,6 +1107,11 @@
       "sha256": "120467e8447bdc6ec3b9cbdfb16eed6cff358b4c130dd5ae257ff4912c48fdeb"
     },
     {
+      "mode": "100644",
+      "path": "docs/runbooks/private-release.md",
+      "sha256": "6a49f664b3ac13d768188d9930fb7f322e2fa1b0d4211921ac0320afc2926483"
+    },
+    {
       "mode": "100755",
       "path": "install.sh",
       "sha256": "2a1251fa15267a5e737d56386217f5c2041d724671111708f4154e7d7601bea1"
@@ -1111,7 +1124,7 @@
     {
       "mode": "100644",
       "path": "scripts/assemble-release-bundle.py",
-      "sha256": "75be2d6947d78dea68c222655d3bf4f1dc22ea6f15fec43635b85e9971add79f"
+      "sha256": "42f62f168f0799028fca20d8dcae2f51fa93d313b77fe22f03b5ec7138202032"
     },
     {
       "mode": "100644",
@@ -1226,7 +1239,7 @@
     {
       "mode": "100644",
       "path": "scripts/notarize-release-bundle.py",
-      "sha256": "311022f1693a2f018927e3216087122c73b9c5495d9fea1cd018582dfd2e408d"
+      "sha256": "9aeed242c0152a1e3880e4d77ee0236504e30ab532543fd08bb1f9d161a93ef3"
     },
     {
       "mode": "100644",
@@ -1237,6 +1250,11 @@
       "mode": "100644",
       "path": "scripts/python-test-suites.py",
       "sha256": "42cfa4df93657d4dab866657c01d1ff0f585965544c65f0fbb5f2169f725d704"
+    },
+    {
+      "mode": "100644",
+      "path": "scripts/release-candidate.py",
+      "sha256": "90d3dddf26c681f8ef6f74fa9a7c7959417709649d975e193060134cc723fb80"
     },
     {
       "mode": "100644",
